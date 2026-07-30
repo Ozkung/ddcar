@@ -103,6 +103,15 @@ export function RewardsTable({ rewards }: { rewards: Reward[] }) {
             <InputNumber style={{ width: '100%' }} min={0} />
           </Form.Item>
           {editing && (
+            <Button
+              type="link"
+              style={{ padding: '4px 0', marginTop: -12, marginBottom: 8 }}
+              onClick={() => form.setFieldsValue({ stock: null })}
+            >
+              ตั้งเป็นไม่จำกัด
+            </Button>
+          )}
+          {editing && (
             <Form.Item label="เปิดใช้งาน" name="isActive" valuePropName="checked">
               <Switch />
             </Form.Item>
