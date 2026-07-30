@@ -74,6 +74,8 @@ export function MemberDetail({ member, canManagePoints }: { member: Member; canM
       const data = await res.json()
       if (!res.ok) { setError(data.error); return }
       setAdjustOpen(false); adjustForm.resetFields(); router.refresh()
+    } catch {
+      setError('เกิดข้อผิดพลาด กรุณาลองใหม่')
     } finally { setLoading(false) }
   }
 
@@ -87,6 +89,8 @@ export function MemberDetail({ member, canManagePoints }: { member: Member; canM
       const data = await res.json()
       if (!res.ok) { setError(data.error); return }
       setTransferOpen(false); transferForm.resetFields(); router.refresh()
+    } catch {
+      setError('เกิดข้อผิดพลาด กรุณาลองใหม่')
     } finally { setLoading(false) }
   }
 
@@ -100,6 +104,8 @@ export function MemberDetail({ member, canManagePoints }: { member: Member; canM
       const data = await res.json()
       if (!res.ok) { setError(data.error); return }
       setRedeemOpen(false); redeemForm.resetFields(); router.refresh()
+    } catch {
+      setError('เกิดข้อผิดพลาด กรุณาลองใหม่')
     } finally { setLoading(false) }
   }
 
