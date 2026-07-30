@@ -37,6 +37,20 @@ enum Gender {
   OTHER
 }
 
+enum MemberTier {
+  SILVER
+  GOLD
+  PLATINUM
+}
+
+enum PointTxnType {
+  EARN
+  REDEEM
+  TRANSFER_IN
+  TRANSFER_OUT
+  ADJUST
+}
+
 model Shop {
   id            String          @id @default(cuid())
   refCode       String          @unique
@@ -46,6 +60,8 @@ model Shop {
   branches      Shop[]          @relation("ShopBranches")
   users         User[]
   jobs          Job[]
+  members       Member[]
+  rewards       Reward[]
   stockItems    StockItem[]
   transfersFrom StockTransfer[] @relation("TransferFrom")
   transfersTo   StockTransfer[] @relation("TransferTo")
@@ -93,14 +109,17 @@ model Job {
   shopId       String?
   createdBy    String?
   assignedTo   String?
+  memberId     String?
   stockStatus  String    @default("none")
   shop         Shop?     @relation(fields: [shopId], references: [id])
   creator      User?     @relation("CreatedBy", fields: [createdBy], references: [id])
   assignedUser User?     @relation("AssignedJobs", fields: [assignedTo], references: [id])
+  member       Member?   @relation(fields: [memberId], references: [id])
   createdAt    DateTime  @default(now())
   images       Image[]
   jobParts     JobPart[]
   transfer     JobTransfer?
+  pointTransactions PointTransaction[]
 }
 
 model Image {
@@ -233,4 +252,69 @@ model JobTransfer {
 
   @@index([fromShopId])
   @@index([toShopId])
+}
+
+model Member {
+  id            String     @id @default(cuid())
+  rootShopId    String
+  rootShop      Shop       @relation(fields: [rootShopId], references: [id])
+  name          String
+  phone         String
+  pointsBalance Int        @default(0)
+  tier          MemberTier @default(SILVER)
+  isActive      Boolean    @default(true)
+  createdAt     DateTime   @default(now())
+  jobs          Job[]
+  transactions  PointTransaction[]
+  redemptions   RewardRedemption[]
+
+  @@unique([rootShopId, phone])
+}
+
+model PointTransaction {
+  id                 String       @id @default(cuid())
+  memberId           String
+  member             Member       @relation(fields: [memberId], references: [id])
+  type               PointTxnType
+  points             Int
+  balanceAfter       Int
+  jobId              String?
+  job                Job?         @relation(fields: [jobId], references: [id])
+  relatedMemberId    String?
+  rewardRedemptionId String?      @unique
+  redemption         RewardRedemption? @relation(fields: [rewardRedemptionId], references: [id])
+  note               String?
+  createdBy          String?
+  createdAt          DateTime     @default(now())
+
+  @@index([memberId])
+}
+
+model Reward {
+  id          String   @id @default(cuid())
+  rootShopId  String
+  rootShop    Shop     @relation(fields: [rootShopId], references: [id])
+  name        String
+  description String?
+  pointsCost  Int
+  stock       Int?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  redemptions RewardRedemption[]
+
+  @@index([rootShopId])
+}
+
+model RewardRedemption {
+  id               String   @id @default(cuid())
+  memberId         String
+  member           Member   @relation(fields: [memberId], references: [id])
+  rewardId         String
+  reward           Reward   @relation(fields: [rewardId], references: [id])
+  pointsCost       Int
+  redeemedBy       String
+  createdAt        DateTime @default(now())
+  pointTransaction PointTransaction?
+
+  @@index([memberId])
 }
