@@ -62,7 +62,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             <ConfigProvider locale={thTH} theme={{ token: { fontFamily: 'Sarabun, sans-serif' } }}>
               {user ? (
                 <AppShell
-                  user={{ name: user.name!, role: user.role, shopId: user.shopId, shopName: user.shopName }}
+                  user={{ name: user.name!, role: user.role, shopId: user.shopId, shopName: user.shopName, avatar: user.image }}
                   pendingTransferCount={pendingTransferCount}
                 >
                   {children}

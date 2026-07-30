@@ -31,6 +31,12 @@ enum JobTransferStatus {
   CANCELLED
 }
 
+enum Gender {
+  MALE
+  FEMALE
+  OTHER
+}
+
 model Shop {
   id            String          @id @default(cuid())
   refCode       String          @unique
@@ -60,6 +66,8 @@ model User {
   shopId       String
   phone        String?
   birthDate    DateTime?
+  gender       Gender?
+  avatar       String?
   shop         Shop     @relation(fields: [shopId], references: [id])
   createdJobs  Job[]    @relation("CreatedBy")
   assignedJobs Job[]    @relation("AssignedJobs")

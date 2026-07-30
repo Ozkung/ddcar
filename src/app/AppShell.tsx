@@ -13,7 +13,7 @@ import { UserNav } from './UserNav'
 import type { Role } from '@prisma/client'
 
 interface Props {
-  user: { name: string; role: Role; shopId: string; shopName: string }
+  user: { name: string; role: Role; shopId: string; shopName: string; avatar?: string | null }
   pendingTransferCount: number
   children: React.ReactNode
 }
@@ -172,7 +172,7 @@ export default function AppShell({ user, pendingTransferCount, children }: Props
           >
             {collapsed ? <MenuUnfoldOutlined style={{ fontSize: 18 }} /> : <MenuFoldOutlined style={{ fontSize: 18 }} />}
           </button>
-          <UserNav name={user.name} role={user.role} shopName={user.shopName} />
+          <UserNav name={user.name} role={user.role} shopName={user.shopName} avatar={user.avatar} />
         </Layout.Header>
 
         {/* Page content */}
