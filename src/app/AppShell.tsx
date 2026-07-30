@@ -7,6 +7,7 @@ import { usePathname } from 'next/navigation'
 import {
   CarOutlined, FileTextOutlined, BarChartOutlined,
   AppstoreOutlined, SwapOutlined, TeamOutlined, MenuFoldOutlined, MenuUnfoldOutlined,
+  IdcardOutlined,
 } from '@ant-design/icons'
 import { Wrench } from 'lucide-react'
 import { UserNav } from './UserNav'
@@ -59,6 +60,13 @@ export default function AppShell({ user, pendingTransferCount, children }: Props
         key: '/admin/users',
         icon: <TeamOutlined />,
         label: <Link href="/admin/users">จัดการผู้ใช้</Link>,
+      },
+    ] : []),
+    ...(ADMIN_ROLES.includes(user.role) ? [
+      {
+        key: '/admin/members',
+        icon: <IdcardOutlined />,
+        label: <Link href="/admin/members">สมาชิก</Link>,
       },
     ] : []),
   ]
