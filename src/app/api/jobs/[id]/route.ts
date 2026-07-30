@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { auth } from '@/auth'
+import { tierForBalance, pointsForJob } from '@/lib/membership'
 
 /* ─── GET /api/jobs/[id] ─────────────────────────────────────────────────── */
 export async function GET(
@@ -246,6 +247,31 @@ export async function PATCH(
           }
         }
         data.stockStatus = 'none'
+      }
+
+      if (newStatus === 'ส่งมอบและเก็บเงินแล้ว' && existing.memberId) {
+        const alreadyEarned = await tx.pointTransaction.findFirst({
+          where: { jobId: id, type: 'EARN' },
+        })
+        if (!alreadyEarned) {
+          const member = await tx.member.findUnique({ where: { id: existing.memberId } })
+          if (member) {
+            const earned = pointsForJob(existing.totalPrice, member.tier)
+            if (earned > 0) {
+              const newBalance = member.pointsBalance + earned
+              await tx.pointTransaction.create({
+                data: {
+                  memberId: member.id, type: 'EARN', points: earned,
+                  balanceAfter: newBalance, jobId: id,
+                },
+              })
+              await tx.member.update({
+                where: { id: member.id },
+                data: { pointsBalance: newBalance, tier: tierForBalance(newBalance) },
+              })
+            }
+          }
+        }
       }
 
       return tx.job.update({

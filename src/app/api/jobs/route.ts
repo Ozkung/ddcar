@@ -15,7 +15,7 @@ export async function POST(request: NextRequest) {
       date, time, customerName, phone,
       licensePlate, odometer, symptoms,
       notes, cause, totalPrice, status,
-      assignedTo, parts,
+      assignedTo, parts, memberId,
     } = body
 
     const missing = [date, time, customerName, phone, licensePlate, odometer, cause, totalPrice, status]
@@ -44,6 +44,7 @@ export async function POST(request: NextRequest) {
           shopId,
           createdBy: userId,
           assignedTo: assignedTo || null,
+          memberId: memberId || null,
         },
       })
 
