@@ -29,9 +29,14 @@ export default auth((req) => {
 
   const role = session.user.role
 
-  // ── /admin/* → SUPER_ADMIN or SHOP_ADMIN only ─────────────────────────
+  // ── /admin/* → SUPER_ADMIN or SHOP_ADMIN only, except /admin/members which also allows LEAD_TECH ─
   if (pathname.startsWith('/admin')) {
-    if (role !== 'SUPER_ADMIN' && role !== 'SHOP_ADMIN') {
+    const isMembers = pathname.startsWith('/admin/members')
+    if (
+      role !== 'SUPER_ADMIN' &&
+      role !== 'SHOP_ADMIN' &&
+      !(isMembers && role === 'LEAD_TECH')
+    ) {
       return NextResponse.redirect(new URL('/dashboard', req.url))
     }
   }
