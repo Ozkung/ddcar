@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { Prisma } from '@prisma/client'
 import { auth } from '@/auth'
 import { prisma } from '@/lib/prisma'
 import { getRootShopId } from '@/lib/shopHierarchy'
@@ -42,10 +43,18 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'เบอร์โทรนี้เป็นสมาชิกอยู่แล้ว' }, { status: 409 })
   }
 
-  const member = await prisma.member.create({
-    data: { rootShopId, name: name.trim(), phone: phone.trim() },
-    select: { id: true, name: true, phone: true, pointsBalance: true, tier: true },
-  })
+  let member
+  try {
+    member = await prisma.member.create({
+      data: { rootShopId, name: name.trim(), phone: phone.trim() },
+      select: { id: true, name: true, phone: true, pointsBalance: true, tier: true },
+    })
+  } catch (err) {
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+      return NextResponse.json({ error: 'เบอร์โทรนี้เป็นสมาชิกอยู่แล้ว' }, { status: 409 })
+    }
+    throw err
+  }
 
   return NextResponse.json(member, { status: 201 })
 }
