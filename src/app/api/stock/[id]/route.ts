@@ -5,8 +5,9 @@ import { prisma } from '@/lib/prisma'
 /* ─── GET /api/stock/[id] ────────────────────────────────────────────────────── */
 export async function GET(
   _req: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
+  const { id } = await params
   try {
     const session = await auth()
     if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
@@ -15,7 +16,7 @@ export async function GET(
     if (role === 'TECH') return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
 
     const item = await prisma.stockItem.findFirst({
-      where: { id: params.id, shopId },
+      where: { id, shopId },
       include: {
         adjustLogs: { orderBy: { createdAt: 'desc' }, take: 50 },
       },
@@ -32,8 +33,9 @@ export async function GET(
 /* ─── PATCH /api/stock/[id] ──────────────────────────────────────────────────── */
 export async function PATCH(
   req: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
+  const { id } = await params
   try {
     const session = await auth()
     if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
@@ -43,7 +45,7 @@ export async function PATCH(
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
     }
 
-    const existing = await prisma.stockItem.findFirst({ where: { id: params.id, shopId } })
+    const existing = await prisma.stockItem.findFirst({ where: { id, shopId } })
     if (!existing) return NextResponse.json({ error: 'Not found' }, { status: 404 })
 
     const body = await req.json()
@@ -66,7 +68,7 @@ export async function PATCH(
       return NextResponse.json({ error: 'No fields to update' }, { status: 422 })
     }
 
-    const updated = await prisma.stockItem.update({ where: { id: params.id }, data })
+    const updated = await prisma.stockItem.update({ where: { id: id }, data })
     return NextResponse.json(updated)
   } catch (err) {
     console.error('[PATCH /api/stock/[id]]', err)

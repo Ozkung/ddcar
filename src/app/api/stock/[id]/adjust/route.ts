@@ -7,8 +7,9 @@ const VALID_REASONS = ['รับของ', 'ตัดของหาย', 'ป
 /* ─── POST /api/stock/[id]/adjust ────────────────────────────────────────────── */
 export async function POST(
   req: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
+  const { id } = await params
   try {
     const session = await auth()
     if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
@@ -34,7 +35,7 @@ export async function POST(
     let updated
     try {
       updated = await prisma.$transaction(async (tx) => {
-        const current = await tx.stockItem.findFirst({ where: { id: params.id, shopId } })
+        const current = await tx.stockItem.findFirst({ where: { id: id, shopId } })
         if (!current) throw Object.assign(new Error('Not found'), { status: 404 })
         if (current.quantity + numDelta < 0) {
           throw Object.assign(new Error('จำนวนคงเหลือจะติดลบ'), { status: 422 })
@@ -46,11 +47,11 @@ export async function POST(
           )
         }
         const result = await tx.stockItem.update({
-          where: { id: params.id },
+          where: { id: id },
           data: { quantity: { increment: numDelta } },
         })
         await tx.stockAdjustLog.create({
-          data: { stockItemId: params.id, delta: numDelta, reason: String(reason), userId },
+          data: { stockItemId: id, delta: numDelta, reason: String(reason), userId },
         })
         return result
       })

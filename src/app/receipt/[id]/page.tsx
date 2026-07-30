@@ -3,14 +3,15 @@ import { prisma } from '@/lib/prisma'
 import { auth } from '@/auth'
 import ReceiptContent from './ReceiptContent'
 
-export default async function ReceiptPage({ params }: { params: { id: string } }) {
+export default async function ReceiptPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params
   const session = await auth()
   if (!session) redirect('/login')
   const shopId = session.user.shopId
 
   const job = await prisma.job.findFirst({
     where: {
-      id: params.id,
+      id,
       OR: [
         { shopId },
         { transfer: { toShopId: shopId, status: 'ACCEPTED' } },

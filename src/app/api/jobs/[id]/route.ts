@@ -5,8 +5,9 @@ import { auth } from '@/auth'
 /* ─── GET /api/jobs/[id] ─────────────────────────────────────────────────── */
 export async function GET(
   _req: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
+  const { id } = await params
   try {
     const session = await auth()
     if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
@@ -15,7 +16,7 @@ export async function GET(
 
     const job = await prisma.job.findFirst({
       where: {
-        id: params.id,
+        id,
         OR: [
           { shopId },
           { transfer: { toShopId: shopId, status: 'ACCEPTED' } },
@@ -53,8 +54,9 @@ export async function GET(
 //   ยกเลิกรายการแล้ว (reserved → none): release soft reserve
 export async function PATCH(
   req: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
+  const { id } = await params
   try {
     const session = await auth()
     if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
@@ -62,7 +64,7 @@ export async function PATCH(
 
     // Try to find as the job's owning shop first
     let existing = await prisma.job.findFirst({
-      where: { id: params.id, shopId },
+      where: { id, shopId },
       include: { jobParts: true, transfer: true },
     })
 
@@ -71,7 +73,7 @@ export async function PATCH(
       // Check if this is an accepted transfer where we are the destination
       existing = await prisma.job.findFirst({
         where: {
-          id: params.id,
+          id,
           transfer: { toShopId: shopId, status: 'ACCEPTED' },
         },
         include: { jobParts: true, transfer: true },
@@ -162,11 +164,11 @@ export async function PATCH(
     updated = await prisma.$transaction(async (tx) => {
       // Update parts if applicable
       if (newParts !== null) {
-        await tx.jobPart.deleteMany({ where: { jobId: params.id } })
+        await tx.jobPart.deleteMany({ where: { jobId: id } })
         if (newParts.length > 0) {
           await tx.jobPart.createMany({
             data: newParts.map(p => ({
-              jobId: params.id,
+              jobId: id,
               stockItemId: p.stockItemId,
               quantity: p.quantity,
             })),
@@ -222,7 +224,7 @@ export async function PATCH(
             data: {
               stockItemId: part.stockItemId,
               delta: -part.quantity,
-              reason: `job:${params.id}`,
+              reason: `job:${id}`,
               userId,
             },
           })
@@ -247,7 +249,7 @@ export async function PATCH(
       }
 
       return tx.job.update({
-        where: { id: params.id },
+        where: { id: id },
         data,
         include: {
           jobParts: { include: { stockItem: { select: { id: true, name: true, unit: true } } } },

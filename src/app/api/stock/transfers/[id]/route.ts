@@ -4,8 +4,9 @@ import { prisma } from '@/lib/prisma'
 
 export async function PATCH(
   req: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
+  const { id } = await params
   try {
     const session = await auth()
     if (!session) return Response.json({ error: 'Unauthorized' }, { status: 401 })
@@ -14,7 +15,7 @@ export async function PATCH(
     if (role === 'TECH') return Response.json({ error: 'Forbidden' }, { status: 403 })
 
     const transfer = await prisma.stockTransfer.findUnique({
-      where: { id: params.id },
+      where: { id },
       include: { items: { include: { stockItem: true } } },
     })
     if (!transfer) return Response.json({ error: 'Not found' }, { status: 404 })
@@ -43,7 +44,7 @@ export async function PATCH(
         await prisma.$transaction(async (tx) => {
           // Atomic claim: only succeeds if status is still PENDING
           const updated = await tx.stockTransfer.updateMany({
-            where: { id: params.id, status: 'PENDING' },
+            where: { id: id, status: 'PENDING' },
             data: { status: 'IN_TRANSIT' },
           })
           if (updated.count === 0) {
@@ -88,7 +89,7 @@ export async function PATCH(
       }
 
       await prisma.stockTransfer.update({
-        where: { id: params.id },
+        where: { id: id },
         data: { status: 'REJECTED' },
       })
 
@@ -107,7 +108,7 @@ export async function PATCH(
       try {
         await prisma.$transaction(async (tx) => {
           const claimed = await tx.stockTransfer.updateMany({
-            where: { id: params.id, status: { in: ['IN_TRANSIT', 'DISPUTED'] } },
+            where: { id: id, status: { in: ['IN_TRANSIT', 'DISPUTED'] } },
             data: { status: 'DELIVERED', receivedAt: new Date() },
           })
           if (claimed.count === 0) {
@@ -131,7 +132,7 @@ export async function PATCH(
               data: {
                 stockItemId: item.stockItemId,
                 delta: -item.quantity,
-                reason: `transfer:${params.id}`,
+                reason: `transfer:${id}`,
                 userId,
               },
             })
@@ -148,7 +149,7 @@ export async function PATCH(
                 data: {
                   stockItemId: destItem.id,
                   delta: item.quantity,
-                  reason: `transfer:${params.id}`,
+                  reason: `transfer:${id}`,
                   userId,
                 },
               })
@@ -167,7 +168,7 @@ export async function PATCH(
                 data: {
                   stockItemId: newItem.id,
                   delta: item.quantity,
-                  reason: `transfer:${params.id}`,
+                  reason: `transfer:${id}`,
                   userId,
                 },
               })
@@ -197,7 +198,7 @@ export async function PATCH(
 
       await prisma.$transaction(async (tx) => {
         await tx.stockTransfer.update({
-          where: { id: params.id },
+          where: { id: id },
           data: { status: 'CANCELLED' },
         })
         // Only release reserved if stock was already reserved (IN_TRANSIT or DISPUTED)

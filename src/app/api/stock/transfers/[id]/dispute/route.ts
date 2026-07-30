@@ -4,8 +4,9 @@ import { prisma } from '@/lib/prisma'
 
 export async function POST(
   req: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
+  const { id } = await params
   try {
     const session = await auth()
     if (!session) return Response.json({ error: 'Unauthorized' }, { status: 401 })
@@ -13,7 +14,7 @@ export async function POST(
     const { role, shopId, id: userId } = session.user
     if (role === 'TECH') return Response.json({ error: 'Forbidden' }, { status: 403 })
 
-    const transfer = await prisma.stockTransfer.findUnique({ where: { id: params.id } })
+    const transfer = await prisma.stockTransfer.findUnique({ where: { id } })
     if (!transfer) return Response.json({ error: 'Not found' }, { status: 404 })
 
     if (transfer.toShopId !== shopId) {
@@ -31,11 +32,11 @@ export async function POST(
 
     await prisma.$transaction([
       prisma.stockTransfer.update({
-        where: { id: params.id },
+        where: { id: id },
         data: { status: 'DISPUTED' },
       }),
       prisma.transferDispute.create({
-        data: { transferId: params.id, raisedBy: userId, message: String(message).trim() },
+        data: { transferId: id, raisedBy: userId, message: String(message).trim() },
       }),
     ])
 

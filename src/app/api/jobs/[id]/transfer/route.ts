@@ -6,8 +6,9 @@ const TERMINAL_STATUSES = ['ส่งมอบและเก็บเงิน�
 
 export async function POST(
   req: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
+  const { id } = await params
   try {
     const session = await auth()
     if (!session) return Response.json({ error: 'Unauthorized' }, { status: 401 })
@@ -27,7 +28,7 @@ export async function POST(
     }
 
     const job = await prisma.job.findFirst({
-      where: { id: params.id, shopId },
+      where: { id: id, shopId },
       include: { transfer: true },
     })
     if (!job) return Response.json({ error: 'ไม่พบใบงาน' }, { status: 404 })
@@ -89,7 +90,7 @@ export async function POST(
         }
         return tx.jobTransfer.create({
           data: {
-            jobId: params.id,
+            jobId: id,
             fromShopId: shopId,
             toShopId,
             previousJobStatus: job.status,
@@ -121,8 +122,9 @@ export async function POST(
 
 export async function PATCH(
   req: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
+  const { id } = await params
   try {
     const session = await auth()
     if (!session) return Response.json({ error: 'Unauthorized' }, { status: 401 })
@@ -130,7 +132,7 @@ export async function PATCH(
     const { role, shopId } = session.user
 
     const job = await prisma.job.findUnique({
-      where: { id: params.id },
+      where: { id },
       include: { transfer: true },
     })
     if (!job?.transfer) return Response.json({ error: 'ไม่พบ transfer' }, { status: 404 })
@@ -158,7 +160,7 @@ export async function PATCH(
             data: { status: 'ACCEPTED' },
           })
           if (result.count === 0) throw Object.assign(new Error('ALREADY_PROCESSED'), { status: 422 })
-          await tx.job.update({ where: { id: params.id }, data: { status: 'ถ่ายงานออก' } })
+          await tx.job.update({ where: { id: id }, data: { status: 'ถ่ายงานออก' } })
         })
       } catch (err: unknown) {
         const e = err as { status?: number; message?: string }
@@ -186,7 +188,7 @@ export async function PATCH(
             data: { status: 'REJECTED' },
           })
           if (result.count === 0) throw Object.assign(new Error('ALREADY_PROCESSED'), { status: 422 })
-          await tx.job.update({ where: { id: params.id }, data: { status: transfer.previousJobStatus } })
+          await tx.job.update({ where: { id: id }, data: { status: transfer.previousJobStatus } })
         })
       } catch (err: unknown) {
         const e = err as { status?: number; message?: string }
@@ -217,7 +219,7 @@ export async function PATCH(
             data: { status: 'CANCELLED' },
           })
           if (result.count === 0) throw Object.assign(new Error('ALREADY_PROCESSED'), { status: 422 })
-          await tx.job.update({ where: { id: params.id }, data: { status: transfer.previousJobStatus } })
+          await tx.job.update({ where: { id: id }, data: { status: transfer.previousJobStatus } })
         })
       } catch (err: unknown) {
         const e = err as { status?: number; message?: string }

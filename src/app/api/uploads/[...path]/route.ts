@@ -13,10 +13,11 @@ const CONTENT_TYPES: Record<string, string> = {
 
 export async function GET(
   _request: NextRequest,
-  { params }: { params: { path: string[] } }
+  { params }: { params: Promise<{ path: string[] }> }
 ) {
+  const { path: pathSegments } = await params
   try {
-    const requested = path.join(UPLOADS_DIR, ...params.path)
+    const requested = path.join(UPLOADS_DIR, ...pathSegments)
     const resolved  = path.resolve(requested)
     const base      = path.resolve(UPLOADS_DIR)
 

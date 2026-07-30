@@ -4,8 +4,9 @@ import { prisma } from '@/lib/prisma'
 
 export async function PATCH(
   _req: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
+  const { id } = await params
   try {
     const session = await auth()
     if (!session) return Response.json({ error: 'Unauthorized' }, { status: 401 })
@@ -15,7 +16,7 @@ export async function PATCH(
       return Response.json({ error: 'Forbidden' }, { status: 403 })
     }
 
-    const record = await prisma.shopPartner.findUnique({ where: { id: params.id } })
+    const record = await prisma.shopPartner.findUnique({ where: { id } })
     if (!record) return Response.json({ error: 'Not found' }, { status: 404 })
 
     // Must be the target (or SUPER_ADMIN) to accept
@@ -47,8 +48,9 @@ export async function PATCH(
 
 export async function DELETE(
   _req: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
+  const { id } = await params
   try {
     const session = await auth()
     if (!session) return Response.json({ error: 'Unauthorized' }, { status: 401 })
@@ -58,7 +60,7 @@ export async function DELETE(
       return Response.json({ error: 'Forbidden' }, { status: 403 })
     }
 
-    const record = await prisma.shopPartner.findUnique({ where: { id: params.id } })
+    const record = await prisma.shopPartner.findUnique({ where: { id } })
     if (!record) return Response.json({ error: 'Not found' }, { status: 404 })
 
     // Must belong to the relationship (or SUPER_ADMIN)

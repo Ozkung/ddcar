@@ -3,7 +3,8 @@ import { auth } from '@/auth'
 import { prisma } from '@/lib/prisma'
 import EditForm from './EditForm'
 
-export default async function EditPage({ params }: { params: { id: string } }) {
+export default async function EditPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params
   const session = await auth()
   if (!session) redirect('/login')
 
@@ -11,7 +12,7 @@ export default async function EditPage({ params }: { params: { id: string } }) {
 
   // Check if this is a destination-shop view
   const transfer = await prisma.jobTransfer.findFirst({
-    where: { jobId: params.id, toShopId: shopId, status: 'ACCEPTED' },
+    where: { jobId: id, toShopId: shopId, status: 'ACCEPTED' },
     include: { fromShop: { select: { name: true } } },
   })
 
@@ -21,7 +22,7 @@ export default async function EditPage({ params }: { params: { id: string } }) {
   // Verify access: must be owner OR destination shop
   if (!isDestinationShop) {
     const job = await prisma.job.findFirst({
-      where: { id: params.id, shopId },
+      where: { id, shopId },
       select: { id: true, transfer: { select: { status: true } } },
     })
     if (!job) notFound()
@@ -29,7 +30,7 @@ export default async function EditPage({ params }: { params: { id: string } }) {
     // Block source shop from editing while transfer is in-flight
     const transferStatus = job.transfer?.status
     if (transferStatus === 'PENDING' || transferStatus === 'ACCEPTED') {
-      redirect(`/receipt/${params.id}`)
+      redirect(`/receipt/${id}`)
     }
   }
 

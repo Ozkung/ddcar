@@ -17,13 +17,14 @@ const EXT_MAP: Record<string, string> = {
 
 export async function POST(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
+  const { id } = await params
   try {
     const session = await auth()
     if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
-    const job = await prisma.job.findFirst({ where: { id: params.id, shopId: session.user.shopId } })
+    const job = await prisma.job.findFirst({ where: { id, shopId: session.user.shopId } })
     if (!job) {
       return NextResponse.json({ error: 'Job not found' }, { status: 404 })
     }
@@ -58,13 +59,13 @@ export async function POST(
     }
 
     // ── Write files ──────────────────────────────────────────────────────────
-    const jobDir = path.join(UPLOADS_DIR, params.id)
+    const jobDir = path.join(UPLOADS_DIR, id)
     await mkdir(jobDir, { recursive: true })
 
     const records: { jobId: string; filename: string }[] = []
     for (const { filename, buffer } of prepared) {
       await writeFile(path.join(jobDir, filename), buffer)
-      records.push({ jobId: params.id, filename })
+      records.push({ jobId: id, filename })
     }
 
     await prisma.image.createMany({ data: records })
