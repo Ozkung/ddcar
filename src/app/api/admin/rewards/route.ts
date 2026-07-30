@@ -26,8 +26,17 @@ export async function POST(req: NextRequest) {
   }
 
   const { name, description, pointsCost, stock } = await req.json()
-  if (!name?.trim() || !pointsCost || Number(pointsCost) <= 0) {
+  const parsedPointsCost = Number(pointsCost)
+  if (!name?.trim() || !pointsCost || !Number.isFinite(parsedPointsCost) || parsedPointsCost <= 0) {
     return NextResponse.json({ error: 'กรุณากรอกชื่อและคะแนนที่ต้องใช้แลก' }, { status: 422 })
+  }
+
+  let parsedStock: number | null = null
+  if (stock !== undefined && stock !== null && stock !== '') {
+    parsedStock = Number(stock)
+    if (!Number.isFinite(parsedStock)) {
+      return NextResponse.json({ error: 'จำนวนคงเหลือไม่ถูกต้อง' }, { status: 422 })
+    }
   }
 
   const rootShopId = await getRootShopId(session.user.shopId)
@@ -36,8 +45,8 @@ export async function POST(req: NextRequest) {
       rootShopId,
       name: name.trim(),
       description: description ? String(description) : null,
-      pointsCost: Number(pointsCost),
-      stock: stock === undefined || stock === null || stock === '' ? null : Number(stock),
+      pointsCost: parsedPointsCost,
+      stock: parsedStock,
     },
   })
   return NextResponse.json(reward, { status: 201 })

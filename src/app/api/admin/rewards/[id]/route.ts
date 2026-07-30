@@ -26,8 +26,24 @@ export async function PATCH(
   const data: Record<string, any> = {}
   if ('name'        in body) data.name        = String(body.name).trim()
   if ('description' in body) data.description = body.description ? String(body.description) : null
-  if ('pointsCost'  in body) data.pointsCost  = Number(body.pointsCost)
-  if ('stock'       in body) data.stock       = body.stock === null || body.stock === '' ? null : Number(body.stock)
+  if ('pointsCost'  in body) {
+    const parsed = Number(body.pointsCost)
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      return NextResponse.json({ error: 'คะแนนที่ต้องใช้แลกต้องมากกว่า 0' }, { status: 422 })
+    }
+    data.pointsCost = parsed
+  }
+  if ('stock' in body) {
+    if (body.stock === null || body.stock === '') {
+      data.stock = null
+    } else {
+      const parsed = Number(body.stock)
+      if (!Number.isFinite(parsed)) {
+        return NextResponse.json({ error: 'จำนวนคงเหลือไม่ถูกต้อง' }, { status: 422 })
+      }
+      data.stock = parsed
+    }
+  }
   if ('isActive'    in body) data.isActive    = Boolean(body.isActive)
 
   const reward = await prisma.reward.update({ where: { id }, data })
