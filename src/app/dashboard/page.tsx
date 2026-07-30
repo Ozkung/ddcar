@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import {
   Form, Steps, Button, Input, DatePicker, TimePicker,
   InputNumber, Select, Checkbox, Upload, message, Card, Typography, Divider,
+  AutoComplete, Modal,
 } from 'antd'
 import { InboxOutlined, PlusOutlined, DeleteOutlined } from '@ant-design/icons'
 import type { UploadFile } from 'antd/es/upload/interface'
@@ -52,6 +53,9 @@ export default function IntakeFormPage() {
   const [techs, setTechs] = useState<Tech[]>([])
   const [stockItems, setStockItems] = useState<StockItemOption[]>([])
   const [parts, setParts] = useState<PartRow[]>([])
+  const [memberId, setMemberId] = useState<string | null>(null)
+  const [memberOptions, setMemberOptions] = useState<{ id: string; name: string; phone: string }[]>([])
+  const [quickAddOpen, setQuickAddOpen] = useState(false)
 
   useEffect(() => {
     fetch('/api/users/techs').then(r => r.json()).then(setTechs).catch(() => {})
@@ -86,6 +90,44 @@ export default function IntakeFormPage() {
     setParts(prev => prev.filter((_, i) => i !== index))
   }
 
+  async function searchMembers(phone: string) {
+    if (!phone.trim()) { setMemberOptions([]); return }
+    try {
+      const res = await fetch(`/api/members?search=${encodeURIComponent(phone)}`)
+      const data = await res.json()
+      setMemberOptions(Array.isArray(data) ? data : [])
+    } catch {
+      setMemberOptions([])
+    }
+  }
+
+  function selectMember(id: string) {
+    const found = memberOptions.find(m => m.id === id)
+    if (found) {
+      setMemberId(found.id)
+      form.setFieldsValue({ customerName: found.name, phone: found.phone })
+    }
+  }
+
+  async function quickAddMember(values: { name: string; phone: string }) {
+    try {
+      const res = await fetch('/api/members', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(values),
+      })
+      const data = await res.json()
+      if (res.ok) {
+        setMemberId(data.id)
+        form.setFieldsValue({ customerName: data.name, phone: data.phone })
+        setQuickAddOpen(false)
+      } else {
+        message.error(data.error ?? 'เพิ่มสมาชิกไม่สำเร็จ')
+      }
+    } catch (err: unknown) {
+      message.error(err instanceof Error ? err.message : 'เพิ่มสมาชิกไม่สำเร็จ')
+    }
+  }
+
   const handleSubmit = async () => {
     setLoading(true)
     try {
@@ -106,6 +148,7 @@ export default function IntakeFormPage() {
         totalPrice:   Number(values.totalPrice ?? 0),
         status:       values.status ?? STATUSES[0],
         assignedTo:   values.assignedTo || null,
+        memberId:     memberId || undefined,
         parts:        validParts,
       }
 
@@ -186,6 +229,19 @@ export default function IntakeFormPage() {
             <Title level={5} style={{ borderLeft: '4px solid #2563eb', paddingLeft: 10, marginBottom: 20 }}>
               {STEP_LABELS[1]}
             </Title>
+            <Form.Item label="ค้นหาสมาชิก (เบอร์โทร)">
+              <AutoComplete
+                options={memberOptions.map(m => ({ value: m.id, label: `${m.name} (${m.phone})` }))}
+                onSearch={searchMembers}
+                onSelect={selectMember}
+                placeholder="พิมพ์เบอร์โทรเพื่อค้นหา"
+                style={{ width: '100%' }}
+              />
+              <Button type="link" style={{ padding: '4px 0' }} onClick={() => setQuickAddOpen(true)}>
+                + เพิ่มสมาชิกใหม่
+              </Button>
+              {memberId && <div style={{ color: '#16a34a', fontSize: 13 }}>ผูกกับสมาชิกแล้ว ✓</div>}
+            </Form.Item>
             <Form.Item name="customerName" label="ชื่อ-นามสกุล ลูกค้า" rules={[{ required: true, message: 'กรุณาระบุชื่อ' }]}>
               <Input placeholder="ระบุชื่อ-นามสกุล" />
             </Form.Item>
@@ -328,6 +384,18 @@ export default function IntakeFormPage() {
           )}
         </div>
       </Card>
+
+      <Modal title="เพิ่มสมาชิกใหม่" open={quickAddOpen} onCancel={() => setQuickAddOpen(false)} footer={null}>
+        <Form layout="vertical" onFinish={quickAddMember} initialValues={{ name: form.getFieldValue('customerName'), phone: form.getFieldValue('phone') }}>
+          <Form.Item label="ชื่อ" name="name" rules={[{ required: true, message: 'กรุณากรอกชื่อ' }]}>
+            <Input />
+          </Form.Item>
+          <Form.Item label="เบอร์โทร" name="phone" rules={[{ required: true, message: 'กรุณากรอกเบอร์โทร' }]}>
+            <Input />
+          </Form.Item>
+          <Button type="primary" htmlType="submit">เพิ่มสมาชิก</Button>
+        </Form>
+      </Modal>
     </div>
   )
 }
