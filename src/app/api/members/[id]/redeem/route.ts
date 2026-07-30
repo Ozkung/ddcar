@@ -37,7 +37,7 @@ export async function POST(
 
   const newBalance = member.pointsBalance - reward.pointsCost
 
-  await prisma.$transaction(async (tx) => {
+  const updated = await prisma.$transaction(async (tx) => {
     const redemption = await tx.rewardRedemption.create({
       data: {
         memberId: id, rewardId: reward.id,
@@ -53,12 +53,11 @@ export async function POST(
     if (reward.stock !== null) {
       await tx.reward.update({ where: { id: reward.id }, data: { stock: reward.stock - 1 } })
     }
-  })
-
-  const updated = await prisma.member.update({
-    where: { id },
-    data: { pointsBalance: newBalance, tier: tierForBalance(newBalance) },
-    select: { id: true, pointsBalance: true, tier: true },
+    return tx.member.update({
+      where: { id },
+      data: { pointsBalance: newBalance, tier: tierForBalance(newBalance) },
+      select: { id: true, pointsBalance: true, tier: true },
+    })
   })
 
   return NextResponse.json(updated)
