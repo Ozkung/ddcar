@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { generateJobNo } from '@/lib/jobNo'
 import { auth } from '@/auth'
+import { getRootShopId } from '@/lib/shopHierarchy'
 
 /* ─── POST /api/jobs ─────────────────────────────────────────────────────── */
 export async function POST(request: NextRequest) {
@@ -22,6 +23,17 @@ export async function POST(request: NextRequest) {
       .some(v => v === undefined || v === null || v === '')
     if (missing) {
       return NextResponse.json({ error: 'Missing required fields' }, { status: 422 })
+    }
+
+    if (memberId) {
+      const rootShopId = await getRootShopId(shopId)
+      const member = await prisma.member.findFirst({
+        where: { id: memberId, rootShopId },
+        select: { id: true },
+      })
+      if (!member) {
+        return NextResponse.json({ error: 'ไม่พบสมาชิกนี้ในร้าน' }, { status: 422 })
+      }
     }
 
     const jobNo = await generateJobNo(date as string)
