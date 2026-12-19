@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build --webpack",
     "start": "next start",
-    "test": "jest"
+    "test": "jest",
+    "test:integration": "node scripts/run-integration-tests.cjs"
   },
   "dependencies": {
     "@ant-design/cssinjs": "^2.1.2",

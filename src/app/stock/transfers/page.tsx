@@ -1,14 +1,11 @@
-import { auth } from '@/auth'
-import { redirect } from 'next/navigation'
 import { prisma } from '@/lib/prisma'
-import TransfersTable from './TransfersTable'
+import TransfersTable from '@/features/stock/components/TransfersTable'
+import { hasPermission, PERMISSIONS } from '@/features/rbac/permissions'
+import { requirePagePermission } from '@/features/rbac/rbac.service'
 
 export default async function TransfersPage() {
-  const session = await auth()
-  if (!session) redirect('/login')
-
-  const { role, shopId } = session.user
-  if (role === 'TECH') redirect('/')
+  const access = await requirePagePermission(PERMISSIONS.STOCK_VIEW, '/')
+  const { shopId } = access
 
   const [branchTransfers, partnerTransfers] = await Promise.all([
     prisma.stockTransfer.findMany({
@@ -36,10 +33,10 @@ export default async function TransfersPage() {
   return (
     <div style={{ padding: '1.5rem 2rem' }}>
       <TransfersTable
-        branchTransfers={branchTransfers}
-        partnerTransfers={partnerTransfers}
+        branchTransfers={branchTransfers.map(t => ({ ...t, unitPrice: t.unitPrice === null ? null : Number(t.unitPrice) }))}
+        partnerTransfers={partnerTransfers.map(t => ({ ...t, unitPrice: t.unitPrice === null ? null : Number(t.unitPrice) }))}
         currentShopId={shopId}
-        canManage={role === 'SUPER_ADMIN' || role === 'SHOP_ADMIN'}
+        canManage={hasPermission(access, PERMISSIONS.STOCK_MANAGE)}
       />
     </div>
   )

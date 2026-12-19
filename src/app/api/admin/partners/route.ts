@@ -1,16 +1,16 @@
 import { NextRequest } from 'next/server'
-import { auth } from '@/auth'
 import { prisma } from '@/lib/prisma'
+import { PERMISSIONS } from '@/features/rbac/permissions'
+import { requireApiPermission } from '@/features/rbac/rbac.service'
 
 export async function GET() {
   try {
-    const session = await auth()
-    if (!session) return Response.json({ error: 'Unauthorized' }, { status: 401 })
+    const authResult = await requireApiPermission(PERMISSIONS.PARTNERS_VIEW)
+    if (!authResult.ok) return authResult.response
 
-    const { role, shopId } = session.user
-    if (role === 'TECH') return Response.json({ error: 'Forbidden' }, { status: 403 })
+    const { isSuperAdmin, shopId } = authResult.access
 
-    if (role === 'SUPER_ADMIN') {
+    if (isSuperAdmin) {
       // All partnerships (both directions - deduped) + all pending
       const all = await prisma.shopPartner.findMany({
         include: {
@@ -62,19 +62,16 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
-    const session = await auth()
-    if (!session) return Response.json({ error: 'Unauthorized' }, { status: 401 })
+    const authResult = await requireApiPermission(PERMISSIONS.PARTNERS_MANAGE)
+    if (!authResult.ok) return authResult.response
 
-    const { role, shopId } = session.user
-    if (role === 'TECH' || role === 'LEAD_TECH') {
-      return Response.json({ error: 'Forbidden' }, { status: 403 })
-    }
+    const { isSuperAdmin, shopId } = authResult.access
 
     const body = await req.json().catch(() => null)
     if (!body) return Response.json({ error: 'Invalid request body' }, { status: 400 })
 
     // SUPER_ADMIN direct creation: { shopAId, shopBId } → creates ACCEPTED immediately
-    if (role === 'SUPER_ADMIN' && body.shopAId && body.shopBId) {
+    if (isSuperAdmin && body.shopAId && body.shopBId) {
       const { shopAId, shopBId } = body
       if (shopAId === shopBId) {
         return Response.json({ error: 'กรุณาเลือกร้านสองร้านที่ต่างกัน' }, { status: 422 })

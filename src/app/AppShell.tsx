@@ -7,20 +7,26 @@ import { usePathname } from 'next/navigation'
 import {
   CarOutlined, FileTextOutlined, BarChartOutlined,
   AppstoreOutlined, SwapOutlined, TeamOutlined, MenuFoldOutlined, MenuUnfoldOutlined,
-  IdcardOutlined,
+  IdcardOutlined, SettingOutlined, MessageOutlined,
 } from '@ant-design/icons'
 import { Wrench } from 'lucide-react'
 import { UserNav } from './UserNav'
-import type { Role } from '@prisma/client'
+import ThemeSwitcher from './ThemeSwitcher'
+import { hasAnyPermission, hasPermission, PERMISSIONS } from '@/features/rbac/permissions'
 
 interface Props {
-  user: { name: string; role: Role; shopId: string; shopName: string; avatar?: string | null }
+  user: {
+    name: string
+    roleCode: string
+    roleName: string
+    permissions: string[]
+    shopId: string
+    shopName: string
+    avatar?: string | null
+  }
   pendingTransferCount: number
   children: React.ReactNode
 }
-
-const ADMIN_ROLES: Role[] = ['SUPER_ADMIN', 'SHOP_ADMIN', 'LEAD_TECH']
-const SUPER_ROLES: Role[] = ['SUPER_ADMIN', 'SHOP_ADMIN']
 
 export default function AppShell({ user, pendingTransferCount, children }: Props) {
   const pathname = usePathname()
@@ -31,50 +37,61 @@ export default function AppShell({ user, pendingTransferCount, children }: Props
     if (window.innerWidth < 768) setCollapsed(true)
   }, [])
 
+  const canSeeDashboard = hasAnyPermission(user, [PERMISSIONS.JOBS_CREATE, PERMISSIONS.JOBS_VIEW])
+  const canSeeReport = hasPermission(user, PERMISSIONS.JOBS_VIEW)
+  const canSeeAnalytics = hasPermission(user, PERMISSIONS.ANALYTICS_VIEW)
+  const canSeeStock = hasPermission(user, PERMISSIONS.STOCK_VIEW)
+  const canSeeUsers = hasAnyPermission(user, [PERMISSIONS.USERS_VIEW, PERMISSIONS.ROLES_VIEW])
+  const canSeeLineOa = hasPermission(user, PERMISSIONS.SETTINGS_LINE_OA)
+  const canSeeMembers = hasPermission(user, PERMISSIONS.MEMBERS_VIEW)
+
   const navItems = [
-    {
+    ...(canSeeDashboard ? [{
       key: '/dashboard',
       icon: <CarOutlined />,
       label: <Link href="/dashboard">รับรถเข้าซ่อม</Link>,
-    },
-    {
+    }] : []),
+    ...(canSeeReport ? [{
       key: '/report',
       icon: <FileTextOutlined />,
       label: <Link href="/report">รายงาน</Link>,
-    },
-    ...(ADMIN_ROLES.includes(user.role) ? [
-      {
-        key: '/analytics',
-        icon: <BarChartOutlined />,
-        label: <Link href="/analytics">วิเคราะห์ข้อมูล</Link>,
-      },
-      {
-        key: '/stock',
-        icon: <AppstoreOutlined />,
-        label: <Link href="/stock">คลังอะไหล่</Link>,
-      },
-      // { key: '/jobs/incoming', icon: <SwapOutlined />, label: <Link href="/jobs/incoming">งานที่รับโอน</Link> },
-    ] : []),
-    ...(SUPER_ROLES.includes(user.role) ? [
-      {
-        key: '/admin/users',
-        icon: <TeamOutlined />,
-        label: <Link href="/admin/users">จัดการผู้ใช้</Link>,
-      },
-    ] : []),
-    ...(ADMIN_ROLES.includes(user.role) ? [
-      {
-        key: '/admin/members',
-        icon: <IdcardOutlined />,
-        label: <Link href="/admin/members">สมาชิก</Link>,
-      },
-    ] : []),
+    }] : []),
+    ...(canSeeAnalytics ? [{
+      key: '/analytics',
+      icon: <BarChartOutlined />,
+      label: <Link href="/analytics">วิเคราะห์ข้อมูล</Link>,
+    }] : []),
+    ...(canSeeStock ? [{
+      key: '/stock',
+      icon: <AppstoreOutlined />,
+      label: <Link href="/stock">คลังอะไหล่</Link>,
+    }] : []),
+    ...(canSeeUsers ? [{
+      key: '/admin/users',
+      icon: <TeamOutlined />,
+      label: <Link href="/admin/users">จัดการผู้ใช้ &amp; สิทธิ์</Link>,
+    }] : []),
+    ...(canSeeLineOa ? [{
+      key: '/admin/setup',
+      icon: <SettingOutlined />,
+      label: 'Setup',
+      children: [{
+        key: '/admin/setup/line-oa',
+        icon: <MessageOutlined />,
+        label: <Link href="/admin/setup/line-oa">Setup LINE OA</Link>,
+      }],
+    }] : []),
+    ...(canSeeMembers ? [{
+      key: '/admin/members',
+      icon: <IdcardOutlined />,
+      label: <Link href="/admin/members">สมาชิก</Link>,
+    }] : []),
   ]
 
   // Match active key: exact for '/', prefix for others
-  const selectedKey = navItems.find(item =>
-    pathname.startsWith(item.key)
-  )?.key ?? ''
+  const selectedKey = pathname.startsWith('/admin/setup/line-oa')
+    ? '/admin/setup/line-oa'
+    : navItems.find(item => pathname.startsWith(item.key))?.key ?? ''
 
   const siderWidth = 220
   const collapsedWidth = 64
@@ -124,6 +141,7 @@ export default function AppShell({ user, pendingTransferCount, children }: Props
             mode="inline"
             theme="dark"
             selectedKeys={[selectedKey]}
+            defaultOpenKeys={pathname.startsWith('/admin/setup') ? ['/admin/setup'] : []}
             style={{ background: 'transparent', border: 'none', flex: 1, marginTop: 8 }}
             items={navItems}
           />
@@ -162,7 +180,7 @@ export default function AppShell({ user, pendingTransferCount, children }: Props
       }}>
         {/* Topbar */}
         <Layout.Header style={{
-          background: 'white',
+          background: 'var(--surface)',
           padding: '0 16px',
           height: 56,
           lineHeight: '56px',
@@ -176,11 +194,14 @@ export default function AppShell({ user, pendingTransferCount, children }: Props
         }}>
           <button
             onClick={() => setCollapsed(c => !c)}
-            style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 8, display: 'flex', alignItems: 'center', color: '#374151' }}
+            style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 8, display: 'flex', alignItems: 'center', color: 'var(--text)' }}
           >
             {collapsed ? <MenuUnfoldOutlined style={{ fontSize: 18 }} /> : <MenuFoldOutlined style={{ fontSize: 18 }} />}
           </button>
-          <UserNav name={user.name} role={user.role} shopName={user.shopName} avatar={user.avatar} />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <ThemeSwitcher />
+            <UserNav name={user.name} roleName={user.roleName} shopName={user.shopName} avatar={user.avatar} />
+          </div>
         </Layout.Header>
 
         {/* Page content */}

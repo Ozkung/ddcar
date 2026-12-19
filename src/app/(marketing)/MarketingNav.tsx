@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { Button } from 'antd'
 import { Wrench } from 'lucide-react'
+import ThemeSwitcher from '../ThemeSwitcher'
 
 const NAV_LINKS = [
   { href: '/', label: 'หน้าแรก' },
@@ -20,8 +21,8 @@ export default function MarketingNav() {
       position: 'sticky',
       top: 0,
       zIndex: 100,
-      background: 'white',
-      borderBottom: '1px solid #e2e8f0',
+      background: 'var(--surface)',
+      borderBottom: '1px solid var(--border)',
       boxShadow: '0 1px 4px rgba(0,0,0,0.06)',
     }}>
       <div style={{
@@ -35,7 +36,7 @@ export default function MarketingNav() {
         gap: 24,
       }}>
         {/* Logo */}
-        <Link href="/" style={{ display: 'flex', alignItems: 'center', gap: 8, textDecoration: 'none', color: '#1e293b', fontWeight: 700, fontSize: '1rem' }}>
+        <Link href="/" style={{ display: 'flex', alignItems: 'center', gap: 8, textDecoration: 'none', color: 'var(--text)', fontWeight: 700, fontSize: '1rem' }}>
           <Wrench size={20} color="#2563eb" />
           ดีดีช่างยนต์
         </Link>
@@ -51,8 +52,8 @@ export default function MarketingNav() {
                 borderRadius: 6,
                 textDecoration: 'none',
                 fontSize: '0.9rem',
-                color: pathname === href ? '#2563eb' : '#475569',
-                background: pathname === href ? '#eff6ff' : 'transparent',
+                color: pathname === href ? '#2563eb' : 'var(--muted)',
+                background: pathname === href ? 'var(--selected)' : 'transparent',
                 fontWeight: pathname === href ? 600 : 400,
               }}
             >
@@ -63,6 +64,7 @@ export default function MarketingNav() {
 
         {/* Actions */}
         <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
+          <ThemeSwitcher />
           <Link href="/login">
             <Button>เข้าสู่ระบบ</Button>
           </Link>

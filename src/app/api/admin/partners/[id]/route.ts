@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server'
-import { auth } from '@/auth'
 import { prisma } from '@/lib/prisma'
+import { PERMISSIONS } from '@/features/rbac/permissions'
+import { requireApiPermission } from '@/features/rbac/rbac.service'
 
 export async function PATCH(
   _req: NextRequest,
@@ -8,19 +9,16 @@ export async function PATCH(
 ) {
   const { id } = await params
   try {
-    const session = await auth()
-    if (!session) return Response.json({ error: 'Unauthorized' }, { status: 401 })
+    const authResult = await requireApiPermission(PERMISSIONS.PARTNERS_MANAGE)
+    if (!authResult.ok) return authResult.response
 
-    const { role, shopId } = session.user
-    if (role === 'TECH' || role === 'LEAD_TECH') {
-      return Response.json({ error: 'Forbidden' }, { status: 403 })
-    }
+    const { isSuperAdmin, shopId } = authResult.access
 
     const record = await prisma.shopPartner.findUnique({ where: { id } })
     if (!record) return Response.json({ error: 'Not found' }, { status: 404 })
 
     // Must be the target (or SUPER_ADMIN) to accept
-    if (role !== 'SUPER_ADMIN' && record.partnerId !== shopId) {
+    if (!isSuperAdmin && record.partnerId !== shopId) {
       return Response.json({ error: 'Not found' }, { status: 404 })
     }
     if (record.status !== 'PENDING') {
@@ -52,19 +50,16 @@ export async function DELETE(
 ) {
   const { id } = await params
   try {
-    const session = await auth()
-    if (!session) return Response.json({ error: 'Unauthorized' }, { status: 401 })
+    const authResult = await requireApiPermission(PERMISSIONS.PARTNERS_MANAGE)
+    if (!authResult.ok) return authResult.response
 
-    const { role, shopId } = session.user
-    if (role === 'TECH' || role === 'LEAD_TECH') {
-      return Response.json({ error: 'Forbidden' }, { status: 403 })
-    }
+    const { isSuperAdmin, shopId } = authResult.access
 
     const record = await prisma.shopPartner.findUnique({ where: { id } })
     if (!record) return Response.json({ error: 'Not found' }, { status: 404 })
 
     // Must belong to the relationship (or SUPER_ADMIN)
-    if (role !== 'SUPER_ADMIN' && record.shopId !== shopId && record.partnerId !== shopId) {
+    if (!isSuperAdmin && record.shopId !== shopId && record.partnerId !== shopId) {
       return Response.json({ error: 'Not found' }, { status: 404 })
     }
 

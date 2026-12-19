@@ -1,6 +1,9 @@
+import { disputeStockTransfer } from '@/features/stock/stock-transfer.service'
+import { businessResponse } from '@/features/shared/http'
 import { NextRequest } from 'next/server'
-import { auth } from '@/auth'
 import { prisma } from '@/lib/prisma'
+import { PERMISSIONS } from '@/features/rbac/permissions'
+import { requireApiPermission } from '@/features/rbac/rbac.service'
 
 export async function POST(
   req: NextRequest,
@@ -8,11 +11,10 @@ export async function POST(
 ) {
   const { id } = await params
   try {
-    const session = await auth()
-    if (!session) return Response.json({ error: 'Unauthorized' }, { status: 401 })
+    const authResult = await requireApiPermission(PERMISSIONS.STOCK_VIEW)
+    if (!authResult.ok) return authResult.response
 
-    const { role, shopId, id: userId } = session.user
-    if (role === 'TECH') return Response.json({ error: 'Forbidden' }, { status: 403 })
+    const { shopId, userId } = authResult.access
 
     const transfer = await prisma.stockTransfer.findUnique({ where: { id } })
     if (!transfer) return Response.json({ error: 'Not found' }, { status: 404 })
@@ -30,19 +32,10 @@ export async function POST(
       return Response.json({ error: 'กรุณาระบุรายละเอียด' }, { status: 422 })
     }
 
-    await prisma.$transaction([
-      prisma.stockTransfer.update({
-        where: { id: id },
-        data: { status: 'DISPUTED' },
-      }),
-      prisma.transferDispute.create({
-        data: { transferId: id, raisedBy: userId, message: String(message).trim() },
-      }),
-    ])
+    await disputeStockTransfer(id, String(message).trim(), userId)
 
     return Response.json({ ok: true })
   } catch (err) {
-    console.error('[POST /api/stock/transfers/[id]/dispute]', err)
-    return Response.json({ error: 'Internal server error' }, { status: 500 })
+    return businessResponse(err)
   }
 }

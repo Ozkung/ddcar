@@ -12,7 +12,7 @@ export default async function RegisterPage() {
       justifyContent: 'center',
       alignItems: 'center',
       minHeight: '100vh',
-      background: '#f1f5f9',
+      background: 'var(--page)',
       padding: '24px 16px',
     }}>
       <RegisterForm />

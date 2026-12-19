@@ -1,91 +1,31 @@
+import { moneyResponse } from '@/features/shared/money'
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { generateJobNo } from '@/lib/jobNo'
-import { auth } from '@/auth'
+import { createJob } from '@/features/jobs/job.service'
+import { businessResponse } from '@/features/shared/http'
 import { getRootShopId } from '@/lib/shopHierarchy'
+import { PERMISSIONS } from '@/features/rbac/permissions'
+import { requireApiPermission } from '@/features/rbac/rbac.service'
 
-/* ─── POST /api/jobs ─────────────────────────────────────────────────────── */
 export async function POST(request: NextRequest) {
+  const authResult = await requireApiPermission(PERMISSIONS.JOBS_CREATE)
+  if (!authResult.ok) return authResult.response
   try {
-    const session = await auth()
-    if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    const { shopId, id: userId } = session.user
-
     const body = await request.json()
-    const {
-      date, time, customerName, phone,
-      licensePlate, odometer, symptoms,
-      notes, cause, totalPrice, status,
-      assignedTo, parts, memberId,
-    } = body
-
-    const missing = [date, time, customerName, phone, licensePlate, odometer, cause, totalPrice, status]
-      .some(v => v === undefined || v === null || v === '')
-    if (missing) {
-      return NextResponse.json({ error: 'Missing required fields' }, { status: 422 })
-    }
-
-    if (memberId) {
-      const rootShopId = await getRootShopId(shopId)
-      const member = await prisma.member.findFirst({
-        where: { id: memberId, rootShopId },
-        select: { id: true },
-      })
-      if (!member) {
-        return NextResponse.json({ error: 'ไม่พบสมาชิกนี้ในร้าน' }, { status: 422 })
-      }
-    }
-
-    const jobNo = await generateJobNo(date as string)
-
-    const job = await prisma.$transaction(async (tx) => {
-      const created = await tx.job.create({
-        data: {
-          jobNo,
-          date: String(date),
-          time: String(time),
-          customerName: String(customerName),
-          phone: String(phone),
-          licensePlate: String(licensePlate),
-          odometer: Number(odometer),
-          symptoms: Array.isArray(symptoms) ? symptoms : [],
-          notes: notes ? String(notes) : null,
-          cause: String(cause),
-          totalPrice: Number(totalPrice),
-          status: String(status),
-          shopId,
-          createdBy: userId,
-          assignedTo: assignedTo || null,
-          memberId: memberId || null,
-        },
-      })
-
-      if (Array.isArray(parts) && parts.length > 0) {
-        await tx.jobPart.createMany({
-          data: (parts as { stockItemId: string; quantity: number }[]).map(p => ({
-            jobId: created.id,
-            stockItemId: p.stockItemId,
-            quantity: p.quantity,
-          })),
-        })
-      }
-
-      return created
-    })
-
-    return NextResponse.json({ id: job.id, jobNo: job.jobNo }, { status: 201 })
-  } catch (err) {
-    console.error('[POST /api/jobs]', err)
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
+    const rootShopId = await getRootShopId(authResult.access.shopId)
+    const job = await createJob(body, authResult.access.shopId, authResult.access.userId, rootShopId)
+    return moneyResponse(job, { status: 201 })
+  } catch (error) {
+    return businessResponse(error)
   }
 }
 
 /* ─── GET /api/jobs ──────────────────────────────────────────────────────── */
 export async function GET(request: NextRequest) {
   try {
-    const session = await auth()
-    if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    const { shopId } = session.user
+    const authResult = await requireApiPermission(PERMISSIONS.JOBS_VIEW)
+    if (!authResult.ok) return authResult.response
+    const { shopId } = authResult.access
 
     const { searchParams } = new URL(request.url)
     const pageRaw     = Number(searchParams.get('page')     || '1')
@@ -133,9 +73,9 @@ export async function GET(request: NextRequest) {
       prisma.job.count({ where }),
     ])
 
-    return NextResponse.json({ data, total, page, pageSize })
+    return moneyResponse({ data, total, page, pageSize })
   } catch (err) {
     console.error('[GET /api/jobs]', err)
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
+    return moneyResponse({ error: 'Internal server error' }, { status: 500 })
   }
 }

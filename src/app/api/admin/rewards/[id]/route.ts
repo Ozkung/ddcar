@@ -1,23 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { auth } from '@/auth'
 import { prisma } from '@/lib/prisma'
 import { getRootShopId } from '@/lib/shopHierarchy'
-import type { Role } from '@prisma/client'
-
-const REWARD_ADMIN_ROLES: Role[] = ['SUPER_ADMIN', 'SHOP_ADMIN']
+import { PERMISSIONS } from '@/features/rbac/permissions'
+import { requireApiPermission } from '@/features/rbac/rbac.service'
 
 export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params
-  const session = await auth()
-  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-  if (!REWARD_ADMIN_ROLES.includes(session.user.role)) {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
-  }
+  const authResult = await requireApiPermission(PERMISSIONS.REWARDS_MANAGE)
+  if (!authResult.ok) return authResult.response
 
-  const rootShopId = await getRootShopId(session.user.shopId)
+  const rootShopId = await getRootShopId(authResult.access.shopId)
   const existing = await prisma.reward.findFirst({ where: { id, rootShopId } })
   if (!existing) return NextResponse.json({ error: 'Not found' }, { status: 404 })
 
@@ -55,13 +50,10 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params
-  const session = await auth()
-  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-  if (!REWARD_ADMIN_ROLES.includes(session.user.role)) {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
-  }
+  const authResult = await requireApiPermission(PERMISSIONS.REWARDS_MANAGE)
+  if (!authResult.ok) return authResult.response
 
-  const rootShopId = await getRootShopId(session.user.shopId)
+  const rootShopId = await getRootShopId(authResult.access.shopId)
   const existing = await prisma.reward.findFirst({ where: { id, rootShopId } })
   if (!existing) return NextResponse.json({ error: 'Not found' }, { status: 404 })
 

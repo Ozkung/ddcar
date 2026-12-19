@@ -1,14 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { Prisma } from '@prisma/client'
-import { auth } from '@/auth'
 import { prisma } from '@/lib/prisma'
 import { getRootShopId } from '@/lib/shopHierarchy'
+import { PERMISSIONS } from '@/features/rbac/permissions'
+import { requireApiPermission } from '@/features/rbac/rbac.service'
 
 export async function GET(req: NextRequest) {
-  const session = await auth()
-  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const authResult = await requireApiPermission([PERMISSIONS.MEMBERS_VIEW, PERMISSIONS.JOBS_CREATE])
+  if (!authResult.ok) return authResult.response
 
-  const rootShopId = await getRootShopId(session.user.shopId)
+  const rootShopId = await getRootShopId(authResult.access.shopId)
   const search = req.nextUrl.searchParams.get('search')?.trim() ?? ''
 
   const members = await prisma.member.findMany({
@@ -26,15 +27,15 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const session = await auth()
-  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const authResult = await requireApiPermission([PERMISSIONS.MEMBERS_VIEW, PERMISSIONS.JOBS_CREATE])
+  if (!authResult.ok) return authResult.response
 
   const { name, phone } = await req.json()
   if (!name?.trim() || !phone?.trim()) {
     return NextResponse.json({ error: 'กรุณากรอกชื่อและเบอร์โทร' }, { status: 422 })
   }
 
-  const rootShopId = await getRootShopId(session.user.shopId)
+  const rootShopId = await getRootShopId(authResult.access.shopId)
 
   const existing = await prisma.member.findUnique({
     where: { rootShopId_phone: { rootShopId, phone: phone.trim() } },

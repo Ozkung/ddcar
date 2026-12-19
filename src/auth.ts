@@ -2,7 +2,15 @@ import NextAuth from 'next-auth'
 import Credentials from 'next-auth/providers/credentials'
 import { prisma } from '@/lib/prisma'
 import bcrypt from 'bcryptjs'
-import type { Role } from '@prisma/client'
+import { ALL_PERMISSION_CODES, SYSTEM_ROLE_CODES } from '@/features/rbac/permissions'
+
+const roleInclude = {
+  include: {
+    permissions: {
+      select: { permission: { select: { code: true } } },
+    },
+  },
+} as const
 
 export const { handlers, signIn, signOut, auth } = NextAuth({
   providers: [
@@ -23,45 +31,58 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         const normalizedEmail = email.trim().toLowerCase()
 
         if (!refCode || refCode.trim() === '') {
-          // Admin path: find by email only, must be SUPER_ADMIN or SHOP_ADMIN
+          // Admin path: email only, role must allow ADMIN login scope
           const user = await prisma.user.findFirst({
             where: {
               email: normalizedEmail,
-              role: { in: ['SUPER_ADMIN', 'SHOP_ADMIN'] },
               isActive: true,
+              role: { loginScope: 'ADMIN' },
             },
-            include: { shop: true },
+            include: { shop: true, role: roleInclude },
             orderBy: { createdAt: 'asc' },
           })
           if (!user) return null
           const valid = await bcrypt.compare(password, user.password)
           if (!valid) return null
+          const permissions = user.role.code === SYSTEM_ROLE_CODES.SUPER_ADMIN
+            ? [...ALL_PERMISSION_CODES]
+            : user.role.permissions.map(rp => rp.permission.code)
           return {
             id: user.id,
             name: user.name,
             email: user.email,
-            role: user.role,
+            roleId: user.role.id,
+            roleCode: user.role.code,
+            roleName: user.role.name,
+            roleColor: user.role.color,
+            permissions,
             shopId: user.shopId,
             shopName: user.shop?.name ?? '',
           }
         } else {
-          // Staff path: find by refCode + email, must be LEAD_TECH or TECH
+          // Staff path: refCode + email, role must allow STAFF login scope
           const shop = await prisma.shop.findUnique({
             where: { refCode: refCode.trim().toUpperCase() },
           })
           if (!shop) return null
           const user = await prisma.user.findUnique({
             where: { email_shopId: { email: normalizedEmail, shopId: shop.id } },
+            include: { role: roleInclude },
           })
           if (!user || !user.isActive) return null
-          if (!(['LEAD_TECH', 'TECH'] as Role[]).includes(user.role)) return null
+          if (user.role.loginScope !== 'STAFF') return null
           const valid = await bcrypt.compare(password, user.password)
           if (!valid) return null
+          const permissions = user.role.permissions.map(rp => rp.permission.code)
           return {
             id: user.id,
             name: user.name,
             email: user.email,
-            role: user.role,
+            roleId: user.role.id,
+            roleCode: user.role.code,
+            roleName: user.role.name,
+            roleColor: user.role.color,
+            permissions,
             shopId: user.shopId,
             shopName: shop.name,
           }
@@ -72,10 +93,14 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
   callbacks: {
     jwt({ token, user, trigger, session }) {
       if (user) {
-        token.id       = user.id!
-        token.role     = (user as any).role as Role
-        token.shopId   = (user as any).shopId as string
-        token.shopName = (user as any).shopName as string
+        token.id          = user.id!
+        token.roleId      = user.roleId
+        token.roleCode    = user.roleCode
+        token.roleName    = user.roleName
+        token.roleColor   = user.roleColor
+        token.permissions = user.permissions
+        token.shopId      = user.shopId
+        token.shopName    = user.shopName
       }
       if (trigger === 'update' && session) {
         if (session.name) token.name = session.name
@@ -84,10 +109,14 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       return token
     },
     session({ session, token }) {
-      session.user.id       = token.id as string
-      session.user.role     = token.role as Role
-      session.user.shopId   = token.shopId as string
-      session.user.shopName = token.shopName as string
+      session.user.id          = token.id as string
+      session.user.roleId      = token.roleId as string
+      session.user.roleCode    = token.roleCode as string
+      session.user.roleName    = token.roleName as string
+      session.user.roleColor   = token.roleColor as string
+      session.user.permissions = (token.permissions as string[]) ?? []
+      session.user.shopId      = token.shopId as string
+      session.user.shopName    = token.shopName as string
       return session
     },
   },

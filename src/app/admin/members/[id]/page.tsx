@@ -1,15 +1,15 @@
-import { auth } from '@/auth'
-import { redirect, notFound } from 'next/navigation'
+import { notFound } from 'next/navigation'
 import { prisma } from '@/lib/prisma'
 import { getRootShopId } from '@/lib/shopHierarchy'
-import { MemberDetail } from './MemberDetail'
+import { MemberDetail } from '@/features/members/components/MemberDetail'
+import { hasPermission, PERMISSIONS } from '@/features/rbac/permissions'
+import { requirePagePermission } from '@/features/rbac/rbac.service'
 
 export default async function MemberDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
-  const session = await auth()
-  if (!session) redirect('/login')
+  const access = await requirePagePermission(PERMISSIONS.MEMBERS_VIEW)
 
-  const rootShopId = await getRootShopId(session.user.shopId)
+  const rootShopId = await getRootShopId(access.shopId)
   const member = await prisma.member.findFirst({
     where: { id, rootShopId },
     include: {
@@ -23,7 +23,7 @@ export default async function MemberDetailPage({ params }: { params: Promise<{ i
   })
   if (!member) notFound()
 
-  const canManagePoints = ['SUPER_ADMIN', 'SHOP_ADMIN', 'LEAD_TECH'].includes(session.user.role)
+  const canManagePoints = hasPermission(access, PERMISSIONS.MEMBERS_MANAGE_POINTS)
 
-  return <MemberDetail member={member} canManagePoints={canManagePoints} />
+  return <MemberDetail member={{ ...member, jobs: member.jobs.map(job => ({ ...job, totalPrice: Number(job.totalPrice) })) }} canManagePoints={canManagePoints} />
 }

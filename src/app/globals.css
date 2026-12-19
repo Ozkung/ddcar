@@ -4,9 +4,39 @@
   padding: 0;
 }
 
+:root {
+  color-scheme: light;
+  --page: #f8fafc;
+  --surface: #ffffff;
+  --text: #1e293b;
+  --muted: #475569;
+  --border: #e2e8f0;
+  --selected: #eff6ff;
+  --warning-bg: #fff7ed;
+  --warning-text: #9a3412;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --page: #141414;
+  --surface: #1f1f1f;
+  --text: #f1f5f9;
+  --muted: #b6c2d1;
+  --border: #383838;
+  --selected: #172b4d;
+  --warning-bg: #382414;
+  --warning-text: #ffbb85;
+}
+
 html,
 body {
   font-family: 'Sarabun', sans-serif;
+  background: var(--page);
+  color: var(--text);
+}
+
+.rbac-matrix-header-row td {
+  background: var(--selected) !important;
 }
 
 @media print {

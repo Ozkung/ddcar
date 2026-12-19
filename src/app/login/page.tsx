@@ -17,7 +17,7 @@ export default async function LoginPage() {
         justifyContent: 'center',
         alignItems: 'center',
         minHeight: '100vh',
-        background: '#f1f5f9',
+        background: 'var(--page)',
       }}
     >
       <LoginForm />

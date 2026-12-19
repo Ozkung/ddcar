@@ -34,6 +34,7 @@ export default async function ReceiptPage({ params }: { params: Promise<{ id: st
     <ReceiptContent
       job={{
         ...job,
+        totalPrice: Number(job.totalPrice),
         createdAt: job.createdAt.toISOString(),
       }}
       currentShopId={shopId}

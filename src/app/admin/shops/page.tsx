@@ -1,17 +1,14 @@
-import { auth } from '@/auth'
-import { redirect } from 'next/navigation'
 import { prisma } from '@/lib/prisma'
+import { PERMISSIONS } from '@/features/rbac/permissions'
+import { requirePagePermission } from '@/features/rbac/rbac.service'
 import { ShopsTable } from './ShopsTable'
 
 export default async function ShopsPage() {
-  const session = await auth()
-  if (!session) redirect('/login')
+  const access = await requirePagePermission(PERMISSIONS.SHOPS_MANAGE)
 
-  const { role, shopId } = session.user
-  const where =
-    role === 'SUPER_ADMIN'
-      ? {}
-      : { OR: [{ id: shopId }, { parentId: shopId }] }
+  const where = access.isSuperAdmin
+    ? {}
+    : { OR: [{ id: access.shopId }, { parentId: access.shopId }] }
 
   const shops = await prisma.shop.findMany({
     where,
@@ -19,5 +16,5 @@ export default async function ShopsPage() {
     orderBy: { createdAt: 'asc' },
   })
 
-  return <ShopsTable shops={shops} role={role} />
+  return <ShopsTable shops={shops} isSuperAdmin={access.isSuperAdmin} />
 }

@@ -1,21 +1,17 @@
 import { NextRequest } from 'next/server'
-import { auth } from '@/auth'
 import { prisma } from '@/lib/prisma'
 import { generateRefCode } from '@/lib/refCode'
+import { PERMISSIONS } from '@/features/rbac/permissions'
+import { requireApiPermission } from '@/features/rbac/rbac.service'
 
 export async function GET() {
-  const session = await auth()
-  if (!session) return Response.json({ error: 'Unauthorized' }, { status: 401 })
+  const authResult = await requireApiPermission(PERMISSIONS.SHOPS_MANAGE)
+  if (!authResult.ok) return authResult.response
 
-  const { role, shopId } = session.user
-  if (role !== 'SUPER_ADMIN' && role !== 'SHOP_ADMIN') {
-    return Response.json({ error: 'Forbidden' }, { status: 403 })
-  }
-
-  const where =
-    role === 'SUPER_ADMIN'
-      ? {}
-      : { OR: [{ id: shopId }, { parentId: shopId }] }
+  const { isSuperAdmin, shopId } = authResult.access
+  const where = isSuperAdmin
+    ? {}
+    : { OR: [{ id: shopId }, { parentId: shopId }] }
 
   const shops = await prisma.shop.findMany({
     where,
@@ -27,13 +23,10 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
-  const session = await auth()
-  if (!session) return Response.json({ error: 'Unauthorized' }, { status: 401 })
+  const authResult = await requireApiPermission(PERMISSIONS.SHOPS_MANAGE)
+  if (!authResult.ok) return authResult.response
 
-  const { role, shopId } = session.user
-  if (role !== 'SUPER_ADMIN' && role !== 'SHOP_ADMIN') {
-    return Response.json({ error: 'Forbidden' }, { status: 403 })
-  }
+  const { isSuperAdmin, shopId } = authResult.access
 
   const body = await req.json()
   const { name, parentId } = body
@@ -45,7 +38,7 @@ export async function POST(req: NextRequest) {
   // SUPER_ADMIN can create main shops and branches
   // SHOP_ADMIN can only create branches of their own shop
   let resolvedParentId: string | null = null
-  if (role === 'SHOP_ADMIN') {
+  if (!isSuperAdmin) {
     resolvedParentId = shopId // always their own shop
   } else if (parentId) {
     resolvedParentId = parentId

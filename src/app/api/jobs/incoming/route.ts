@@ -1,14 +1,13 @@
 import { NextRequest } from 'next/server'
-import { auth } from '@/auth'
 import { prisma } from '@/lib/prisma'
+import { PERMISSIONS } from '@/features/rbac/permissions'
+import { requireApiPermission } from '@/features/rbac/rbac.service'
 
 export async function GET(_req: NextRequest) {
   try {
-    const session = await auth()
-    if (!session) return Response.json({ error: 'Unauthorized' }, { status: 401 })
-
-    const { role, shopId } = session.user
-    if (role === 'TECH') return Response.json({ error: 'Forbidden' }, { status: 403 })
+    const authResult = await requireApiPermission(PERMISSIONS.JOBS_INCOMING_VIEW)
+    if (!authResult.ok) return authResult.response
+    const { shopId } = authResult.access
 
     const TERMINAL_JOB_STATUSES = ['ส่งมอบและเก็บเงินแล้ว', 'ยกเลิกรายการแล้ว']
 

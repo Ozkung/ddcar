@@ -1,21 +1,18 @@
-import { auth } from '@/auth'
-import { redirect } from 'next/navigation'
 import { prisma } from '@/lib/prisma'
+import { PERMISSIONS } from '@/features/rbac/permissions'
+import { requirePagePermission } from '@/features/rbac/rbac.service'
 import PartnersTable from './PartnersTable'
 
 export default async function PartnersPage() {
-  const session = await auth()
-  if (!session) redirect('/login')
-
-  const { role, shopId } = session.user
-  if (role === 'TECH' || role === 'LEAD_TECH') redirect('/')
+  const access = await requirePagePermission(PERMISSIONS.PARTNERS_MANAGE, '/')
+  const { isSuperAdmin, shopId, roleCode } = access
 
   const myShop = await prisma.shop.findUnique({
     where: { id: shopId },
     select: { refCode: true, name: true },
   })
 
-  if (role === 'SUPER_ADMIN') {
+  if (isSuperAdmin) {
     const [allRecords, shops] = await Promise.all([
       prisma.shopPartner.findMany({
         include: {
@@ -41,7 +38,6 @@ export default async function PartnersPage() {
     )
   }
 
-  // SHOP_ADMIN
   const [acceptedRaw, incomingRaw, outgoingRaw] = await Promise.all([
     prisma.shopPartner.findMany({
       where: { shopId, status: 'ACCEPTED' },
@@ -62,7 +58,7 @@ export default async function PartnersPage() {
 
   return (
     <PartnersTable
-      role={role}
+      role={roleCode}
       myRefCode={myShop?.refCode ?? ''}
       accepted={acceptedRaw}
       incoming={incomingRaw}

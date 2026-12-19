@@ -10,6 +10,7 @@ import {
 import { SaveOutlined, ArrowLeftOutlined, PlusOutlined, DeleteOutlined } from '@ant-design/icons'
 import { ArrowDownToLine, Pencil } from 'lucide-react'
 import dayjs from 'dayjs'
+import { canTransition, JOB_STATUS } from '../job-status'
 
 const { Title, Text } = Typography
 const { TextArea } = Input
@@ -18,14 +19,7 @@ const SYMPTOMS = [
   'ระบบเครื่องยนต์', 'ระบบส่งกำลัง', 'ระบบช่วงล่าง', 'ระบบปรับอากาศ', 'ระบบเบรค',
 ]
 
-const STATUSES = [
-  'ลูกค้าอนุมัติซ่อมแล้ว',
-  'ถ่ายงานออก',
-  'อยู่ระหว่างดำเนินการ',
-  'ซ่อมเสร็จเรียบร้อยแล้ว',
-  'ส่งมอบและเก็บเงินแล้ว',
-  'ยกเลิกรายการแล้ว',
-]
+const STATUSES = [JOB_STATUS.approved, JOB_STATUS.transferred, JOB_STATUS.inProgress, JOB_STATUS.completed, JOB_STATUS.delivered, JOB_STATUS.cancelled]
 
 interface Tech { id: string; name: string }
 interface StockItem { id: string; name: string; unit: string; availableQty: number; category: string }
@@ -43,6 +37,7 @@ export default function EditForm({ isDestinationShop = false, fromShopName = '' 
   const [loading, setLoading]   = useState(true)
   const [saving, setSaving]     = useState(false)
   const [jobNo, setJobNo]       = useState('')
+  const [currentStatus, setCurrentStatus] = useState('')
   const [stockStatus, setStockStatus] = useState<string>('none')
   const [techs, setTechs]       = useState<Tech[]>([])
   const [stockItems, setStockItems] = useState<StockItem[]>([])
@@ -59,7 +54,8 @@ export default function EditForm({ isDestinationShop = false, fromShopName = '' 
         setStockStatus(job.stockStatus ?? 'none')
         setTechs(techList)
         setStockItems(stockList)
-        setParts(job.jobParts ?? [])
+        setCurrentStatus(job.status)
+        setParts(isDestinationShop ? [] : (job.jobParts ?? []))
         form.setFieldsValue({
           date:         dayjs(job.date, 'YYYY-MM-DD'),
           time:         dayjs(job.time, 'HH:mm'),
@@ -102,6 +98,12 @@ export default function EditForm({ isDestinationShop = false, fromShopName = '' 
         assignedTo:   values.assignedTo || null,
       }
 
+      if (isDestinationShop) {
+        for (const key of Object.keys(payload)) {
+          if (key !== 'status') delete payload[key]
+        }
+      }
+
       // Only send parts if still editable
       if (stockStatus === 'none') {
         payload.parts = validParts.map(p => ({ stockItemId: p.stockItemId, quantity: p.quantity }))
@@ -113,11 +115,11 @@ export default function EditForm({ isDestinationShop = false, fromShopName = '' 
         body: JSON.stringify(payload),
       })
 
-      if (!res.ok) throw new Error('save failed')
+      if (!res.ok) throw new Error((await res.json()).error || 'บันทึกไม่สำเร็จ')
       message.success('บันทึกเรียบร้อยแล้ว')
       router.push(`/receipt/${id}`)
-    } catch {
-      message.error('บันทึกไม่สำเร็จ กรุณาลองใหม่')
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : 'บันทึกไม่สำเร็จ กรุณาลองใหม่')
     } finally {
       setSaving(false)
     }
@@ -202,7 +204,7 @@ export default function EditForm({ isDestinationShop = false, fromShopName = '' 
               <InputNumber style={{ width: '100%' }} min={0} disabled={isDestinationShop} />
             </Form.Item>
             <Form.Item name="status" label="สถานะ" rules={[{ required: true }]}>
-              <Select options={STATUSES.map(s => ({ label: s, value: s }))} />
+              <Select options={STATUSES.filter(s => !currentStatus || canTransition(currentStatus, s)).map(s => ({ label: s, value: s }))} />
             </Form.Item>
           </div>
 

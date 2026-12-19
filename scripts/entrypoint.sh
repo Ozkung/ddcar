@@ -1,8 +1,8 @@
 #!/bin/sh
 set -e
 
-echo "▶ Syncing database schema..."
-./node_modules/.bin/prisma db push --skip-generate
+echo "▶ Applying database migrations..."
+./node_modules/.bin/prisma migrate deploy
 
 echo "▶ Starting Next.js..."
 exec "$@"

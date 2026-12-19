@@ -9,7 +9,7 @@ const PLANS = [
     name: 'Starter',
     price: 'ฟรี',
     sub: 'ตลอดไป',
-    color: '#64748b',
+    color: 'var(--muted)',
     features: [
       'ผู้ใช้สูงสุด 2 คน',
       'บันทึกงานซ่อมไม่จำกัด',
@@ -41,7 +41,7 @@ const PLANS = [
     name: 'Enterprise',
     price: 'ติดต่อเรา',
     sub: 'สำหรับเครือข่ายอู่',
-    color: '#1e293b',
+    color: 'var(--text)',
     features: [
       'ทุกฟีเจอร์ใน Pro',
       'SLA รับประกัน 99.9%',
@@ -57,7 +57,7 @@ const PLANS = [
 
 export default function PricePage() {
   return (
-    <main style={{ background: '#f8fafc', minHeight: '80vh' }}>
+    <main style={{ background: 'var(--page)', minHeight: '80vh' }}>
       <section style={{ background: 'linear-gradient(135deg, #1e293b, #1e3a5f)', color: 'white', padding: '60px 24px', textAlign: 'center' }}>
         <h1 style={{ fontSize: '2.2rem', fontWeight: 700, marginBottom: 12 }}>แผนราคา</h1>
         <p style={{ color: 'rgba(255,255,255,0.7)', fontSize: '1.05rem' }}>
@@ -69,10 +69,10 @@ export default function PricePage() {
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 24, alignItems: 'stretch' }}>
           {PLANS.map(plan => (
             <div key={plan.name} style={{
-              background: 'white',
+              background: 'var(--surface)',
               borderRadius: 16,
               padding: 32,
-              border: plan.highlight ? `2px solid ${plan.color}` : '1px solid #e2e8f0',
+              border: plan.highlight ? `2px solid ${plan.color}` : '1px solid var(--border)',
               boxShadow: plan.highlight ? '0 8px 32px rgba(37,99,235,0.15)' : '0 2px 8px rgba(0,0,0,0.04)',
               display: 'flex',
               flexDirection: 'column',
@@ -97,14 +97,14 @@ export default function PricePage() {
               )}
               <div style={{ color: plan.color, fontWeight: 700, fontSize: '0.95rem', marginBottom: 8 }}>{plan.name}</div>
               <div style={{ marginBottom: 4 }}>
-                <span style={{ fontSize: plan.price.length > 5 ? '1.2rem' : '2.4rem', fontWeight: 700, color: '#1e293b' }}>{plan.price}</span>
+                <span style={{ fontSize: plan.price.length > 5 ? '1.2rem' : '2.4rem', fontWeight: 700, color: 'var(--text)' }}>{plan.price}</span>
                 {' '}
-                <span style={{ color: '#94a3b8', fontSize: '0.85rem' }}>{plan.sub}</span>
+                <span style={{ color: 'var(--muted)', fontSize: '0.85rem' }}>{plan.sub}</span>
               </div>
-              <div style={{ borderTop: '1px solid #f1f5f9', margin: '20px 0', flex: 1 }}>
+              <div style={{ borderTop: '1px solid var(--border)', margin: '20px 0', flex: 1 }}>
                 <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: 10, marginTop: 20 }}>
                   {plan.features.map(f => (
-                    <li key={f} style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: '0.9rem', color: '#475569' }}>
+                    <li key={f} style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: '0.9rem', color: 'var(--muted)' }}>
                       <Check size={16} color="#10b981" strokeWidth={2.5} style={{ flexShrink: 0 }} />
                       {f}
                     </li>

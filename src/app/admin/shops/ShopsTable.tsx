@@ -3,7 +3,6 @@
 import Link from 'next/link'
 import { Table, Tag, Button, Typography } from 'antd'
 import { PlusOutlined } from '@ant-design/icons'
-import type { Role } from '@prisma/client'
 
 const { Title } = Typography
 
@@ -18,10 +17,10 @@ interface Shop {
 
 interface Props {
   shops: Shop[]
-  role: Role
+  isSuperAdmin: boolean
 }
 
-export function ShopsTable({ shops, role }: Props) {
+export function ShopsTable({ shops, isSuperAdmin }: Props) {
   const columns = [
     {
       title: 'ชื่อร้าน',
@@ -61,7 +60,7 @@ export function ShopsTable({ shops, role }: Props) {
         <Title level={4} style={{ margin: 0 }}>ร้านและสาขา</Title>
         <Link href="/admin/shops/new">
           <Button type="primary" icon={<PlusOutlined />}>
-            {role === 'SHOP_ADMIN' ? 'สร้างสาขา' : 'สร้างร้านใหม่'}
+            {isSuperAdmin ? 'สร้างร้านใหม่' : 'สร้างสาขา'}
           </Button>
         </Link>
       </div>

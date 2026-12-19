@@ -37,7 +37,7 @@ COPY --from=builder /app/prisma          ./prisma
 
 # Entrypoint script
 COPY scripts/entrypoint.sh ./entrypoint.sh
-RUN chmod +x ./entrypoint.sh
+RUN sed -i 's/\r$//' ./entrypoint.sh && chmod +x ./entrypoint.sh
 
 # Uploads directory (overridden by Docker volume at runtime)
 RUN mkdir -p /uploads && chown nextjs:nodejs /uploads

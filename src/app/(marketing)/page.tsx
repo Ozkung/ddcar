@@ -60,12 +60,12 @@ export default function LandingPage() {
       </section>
 
       {/* Features */}
-      <section style={{ padding: '72px 24px', background: '#f8fafc' }}>
+      <section style={{ padding: '72px 24px', background: 'var(--page)' }}>
         <div style={{ maxWidth: 1100, margin: '0 auto' }}>
-          <h2 style={{ textAlign: 'center', fontSize: '1.75rem', fontWeight: 700, color: '#1e293b', marginBottom: 8 }}>
+          <h2 style={{ textAlign: 'center', fontSize: '1.75rem', fontWeight: 700, color: 'var(--text)', marginBottom: 8 }}>
             ฟีเจอร์ครบ ใช้ได้จริง
           </h2>
-          <p style={{ textAlign: 'center', color: '#64748b', marginBottom: 48, fontSize: '1rem' }}>
+          <p style={{ textAlign: 'center', color: 'var(--muted)', marginBottom: 48, fontSize: '1rem' }}>
             ออกแบบมาเพื่ออู่ซ่อมรถโดยเฉพาะ ตอบโจทย์ทุกกระบวนการ
           </p>
           <div style={{
@@ -75,15 +75,15 @@ export default function LandingPage() {
           }}>
             {FEATURES.map(({ icon, title, desc }) => (
               <div key={title} style={{
-                background: 'white',
+                background: 'var(--surface)',
                 borderRadius: 12,
                 padding: 28,
-                border: '1px solid #e2e8f0',
+                border: '1px solid var(--border)',
                 boxShadow: '0 2px 8px rgba(0,0,0,0.04)',
               }}>
                 <div style={{ marginBottom: 14 }}>{icon}</div>
-                <h3 style={{ fontWeight: 600, fontSize: '1rem', color: '#1e293b', marginBottom: 8 }}>{title}</h3>
-                <p style={{ color: '#64748b', fontSize: '0.9rem', lineHeight: 1.6, margin: 0 }}>{desc}</p>
+                <h3 style={{ fontWeight: 600, fontSize: '1rem', color: 'var(--text)', marginBottom: 8 }}>{title}</h3>
+                <p style={{ color: 'var(--muted)', fontSize: '0.9rem', lineHeight: 1.6, margin: 0 }}>{desc}</p>
               </div>
             ))}
           </div>

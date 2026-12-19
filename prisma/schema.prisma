@@ -8,11 +8,9 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-enum Role {
-  SUPER_ADMIN
-  SHOP_ADMIN
-  LEAD_TECH
-  TECH
+enum RoleLoginScope {
+  ADMIN
+  STAFF
 }
 
 enum TransferStatus {
@@ -54,11 +52,20 @@ enum PointTxnType {
 model Shop {
   id            String          @id @default(cuid())
   refCode       String          @unique
+  lineOaName              String?
+  lineOaBasicId           String?
+  lineLiffId              String?
+  lineChannelId           String?
+  lineChannelSecret       String?
+  lineAccessToken         String?
+  lineJobNotifications    Boolean @default(false)
+  linePointsNotifications Boolean @default(false)
   name          String
   parentId      String?
   parent        Shop?           @relation("ShopBranches", fields: [parentId], references: [id])
   branches      Shop[]          @relation("ShopBranches")
   users         User[]
+  roles         Role[]
   jobs          Job[]
   members       Member[]
   rewards       Reward[]
@@ -72,24 +79,65 @@ model Shop {
   createdAt        DateTime        @default(now())
 }
 
+model Role {
+  id          String           @id @default(cuid())
+  code        String
+  name        String
+  description String?
+  color       String           @default("blue")
+  isSystem    Boolean          @default(false)
+  loginScope  RoleLoginScope   @default(STAFF)
+  shopId      String?
+  shop        Shop?            @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  permissions RolePermission[]
+  users       User[]
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  @@index([shopId])
+  @@index([code])
+}
+
+model Permission {
+  id          String           @id @default(cuid())
+  code        String           @unique
+  name        String
+  module      String
+  description String?
+  sortOrder   Int              @default(0)
+  roles       RolePermission[]
+}
+
+model RolePermission {
+  roleId       String
+  permissionId String
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@index([permissionId])
+}
+
 model User {
-  id           String   @id @default(cuid())
+  id           String    @id @default(cuid())
   email        String
   password     String
   name         String
-  role         Role
-  isActive     Boolean  @default(true)
+  roleId       String
+  role         Role      @relation(fields: [roleId], references: [id])
+  isActive     Boolean   @default(true)
   shopId       String
   phone        String?
   birthDate    DateTime?
   gender       Gender?
   avatar       String?
-  shop         Shop     @relation(fields: [shopId], references: [id])
-  createdJobs  Job[]    @relation("CreatedBy")
-  assignedJobs Job[]    @relation("AssignedJobs")
-  createdAt    DateTime @default(now())
+  shop         Shop      @relation(fields: [shopId], references: [id])
+  createdJobs  Job[]     @relation("CreatedBy")
+  assignedJobs Job[]     @relation("AssignedJobs")
+  createdAt    DateTime  @default(now())
 
   @@unique([email, shopId])
+  @@index([roleId])
 }
 
 model Job {
@@ -104,7 +152,7 @@ model Job {
   symptoms     String[]
   notes        String?
   cause        String
-  totalPrice   Float
+  totalPrice   Decimal   @db.Decimal(14, 2)
   status       String
   shopId       String?
   createdBy    String?
@@ -141,7 +189,7 @@ model StockItem {
   unit          String
   quantity      Float
   reserved      Float              @default(0)
-  costPrice     Float
+  costPrice     Decimal            @db.Decimal(14, 2)
   supplierPhone String?
   warrantyStart DateTime?
   warrantyEnd   DateTime?
@@ -186,7 +234,7 @@ model StockTransfer {
   status       TransferStatus      @default(PENDING)
   deliveryDate DateTime
   receivedAt   DateTime?
-  unitPrice    Float?
+  unitPrice    Decimal?            @db.Decimal(14, 2)
   note         String?
   requestedBy  String
   items        StockTransferItem[]
@@ -317,4 +365,9 @@ model RewardRedemption {
   pointTransaction PointTransaction?
 
   @@index([memberId])
+}
+
+model JobNumberCounter {
+  date  String @id
+  value Int
 }

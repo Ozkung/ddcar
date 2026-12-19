@@ -1,12 +1,14 @@
 import type { Metadata } from 'next'
 import localFont from 'next/font/local'
 import { AntdRegistry } from '@ant-design/nextjs-registry'
-import { ConfigProvider } from 'antd'
-import thTH from 'antd/locale/th_TH'
 import { SessionProvider } from 'next-auth/react'
 import { auth } from '@/auth'
 import { prisma } from '@/lib/prisma'
+import { getLiveAccessByUserId } from '@/features/rbac/rbac.service'
+import { hasPermission, PERMISSIONS } from '@/features/rbac/permissions'
 import AppShell from './AppShell'
+import { ThemeProvider } from './ThemeProvider'
+import PublicThemeSwitcher from './PublicThemeSwitcher'
 import './globals.css'
 
 const sarabun = localFont({
@@ -45,24 +47,38 @@ export const metadata: Metadata = {
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const session = await auth()
-  const user = session?.user
+  const sessionUser = session?.user
+  const liveAccess = sessionUser?.id ? await getLiveAccessByUserId(sessionUser.id) : null
+  const user = sessionUser && liveAccess ? {
+    name: liveAccess.name,
+    roleCode: liveAccess.roleCode,
+    roleName: liveAccess.roleName,
+    permissions: liveAccess.permissions,
+    shopId: liveAccess.shopId,
+    shopName: liveAccess.shopName,
+    avatar: liveAccess.avatar ?? sessionUser.image,
+  } : null
 
   let pendingTransferCount = 0
-  if (user && user.role !== 'TECH') {
+  if (user && hasPermission(user, PERMISSIONS.JOBS_INCOMING_VIEW)) {
     pendingTransferCount = await prisma.jobTransfer.count({
       where: { toShopId: user.shopId, status: 'PENDING' },
     })
   }
 
   return (
-    <html lang="th">
+    <html lang="th" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: `(function(){try{var m=localStorage.getItem('ddreport-theme');var d=m==='dark'||(m!=='light'&&window.matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.dataset.theme=d?'dark':'light'}catch(e){}})();` }} />
+      </head>
       <body className={sarabun.className}>
         <SessionProvider>
           <AntdRegistry>
-            <ConfigProvider locale={thTH} theme={{ token: { fontFamily: 'Sarabun, sans-serif' } }}>
+            <ThemeProvider>
+              {!user && <PublicThemeSwitcher />}
               {user ? (
                 <AppShell
-                  user={{ name: user.name!, role: user.role, shopId: user.shopId, shopName: user.shopName, avatar: user.image }}
+                  user={user}
                   pendingTransferCount={pendingTransferCount}
                 >
                   {children}
@@ -76,7 +92,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
                   </footer>
                 </>
               )}
-            </ConfigProvider>
+            </ThemeProvider>
           </AntdRegistry>
         </SessionProvider>
       </body>

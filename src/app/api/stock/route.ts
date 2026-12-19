@@ -1,14 +1,16 @@
+import { moneyResponse } from '@/features/shared/money'
 import { NextRequest, NextResponse } from 'next/server'
-import { auth } from '@/auth'
 import { prisma } from '@/lib/prisma'
+import { PERMISSIONS } from '@/features/rbac/permissions'
+import { requireApiPermission } from '@/features/rbac/rbac.service'
 
 /* ─── GET /api/stock ────────────────────────────────────────────────────────── */
 export async function GET(req: NextRequest) {
   try {
-    const session = await auth()
-    if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    const authResult = await requireApiPermission([PERMISSIONS.STOCK_VIEW, PERMISSIONS.JOBS_CREATE, PERMISSIONS.JOBS_EDIT_OWN, PERMISSIONS.JOBS_EDIT_ANY])
+    if (!authResult.ok) return authResult.response
 
-    const { shopId } = session.user
+    const { shopId } = authResult.access
     const available = req.nextUrl.searchParams.get('available') === 'true'
 
     const items = await prisma.stockItem.findMany({
@@ -17,29 +19,26 @@ export async function GET(req: NextRequest) {
     })
 
     const result = items.map(i => ({ ...i, availableQty: i.quantity - i.reserved }))
-    return NextResponse.json(available ? result.filter(i => i.availableQty > 0) : result)
+    return moneyResponse(available ? result.filter(i => i.availableQty > 0) : result)
   } catch (err) {
     console.error('[GET /api/stock]', err)
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
+    return moneyResponse({ error: 'Internal server error' }, { status: 500 })
   }
 }
 
 /* ─── POST /api/stock ───────────────────────────────────────────────────────── */
 export async function POST(req: NextRequest) {
   try {
-    const session = await auth()
-    if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    const authResult = await requireApiPermission(PERMISSIONS.STOCK_MANAGE)
+    if (!authResult.ok) return authResult.response
 
-    const { role, shopId } = session.user
-    if (role !== 'SUPER_ADMIN' && role !== 'SHOP_ADMIN') {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
-    }
+    const { shopId } = authResult.access
 
     const body = await req.json()
     const { name, category, unit, quantity, costPrice, supplierPhone, warrantyStart, warrantyEnd } = body
 
     if (!name?.trim() || !category?.trim() || !unit?.trim() || !Number.isFinite(Number(quantity)) || !Number.isFinite(Number(costPrice))) {
-      return NextResponse.json({ error: 'กรุณากรอกข้อมูลให้ครบ' }, { status: 422 })
+      return moneyResponse({ error: 'กรุณากรอกข้อมูลให้ครบ' }, { status: 422 })
     }
 
     const item = await prisma.stockItem.create({
@@ -56,9 +55,9 @@ export async function POST(req: NextRequest) {
       },
     })
 
-    return NextResponse.json(item, { status: 201 })
+    return moneyResponse(item, { status: 201 })
   } catch (err) {
     console.error('[POST /api/stock]', err)
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
+    return moneyResponse({ error: 'Internal server error' }, { status: 500 })
   }
 }

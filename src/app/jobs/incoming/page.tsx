@@ -1,18 +1,14 @@
-import { auth } from '@/auth'
-import { redirect } from 'next/navigation'
 import { prisma } from '@/lib/prisma'
+import { hasPermission, PERMISSIONS } from '@/features/rbac/permissions'
+import { requirePagePermission } from '@/features/rbac/rbac.service'
 import IncomingJobsTable from './IncomingJobsTable'
 
 export default async function IncomingJobsPage() {
-  const session = await auth()
-  if (!session) redirect('/login')
-
-  const { role, shopId } = session.user
-  if (role === 'TECH') redirect('/')
+  const access = await requirePagePermission(PERMISSIONS.JOBS_INCOMING_VIEW, '/')
 
   const transfers = await prisma.jobTransfer.findMany({
     where: {
-      toShopId: shopId,
+      toShopId: access.shopId,
       status: { in: ['PENDING', 'ACCEPTED'] },
     },
     include: {
@@ -31,10 +27,8 @@ export default async function IncomingJobsPage() {
     orderBy: { createdAt: 'desc' },
   })
 
-  const canManage = role === 'SUPER_ADMIN' || role === 'SHOP_ADMIN' || role === 'LEAD_TECH'
+  const canManage = hasPermission(access, PERMISSIONS.JOBS_INCOMING_MANAGE)
 
-  // Prisma returns JobTransferStatus (which includes REJECTED), but we only
-  // query PENDING/ACCEPTED — cast to the narrower client-side union.
   type ClientTransfer = Parameters<typeof IncomingJobsTable>[0]['transfers'][number]
   const clientTransfers = transfers as unknown as ClientTransfer[]
 

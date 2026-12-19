@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import bcrypt from 'bcryptjs'
 import { generateRefCode } from '@/lib/refCode'
+import { getSystemRoleId } from '@/features/rbac/rbac.service'
+import { SYSTEM_ROLE_CODES } from '@/features/rbac/permissions'
 
 export async function POST(req: Request) {
   try {
@@ -21,7 +23,7 @@ export async function POST(req: Request) {
 
     const normalizedEmail = (email as string).trim().toLowerCase()
 
-    const existing = await prisma.user.findFirst({ where: { email: normalizedEmail, role: { in: ['SUPER_ADMIN', 'SHOP_ADMIN'] } } })
+    const existing = await prisma.user.findFirst({ where: { email: normalizedEmail, role: { loginScope: 'ADMIN' } } })
     if (existing) {
       return NextResponse.json({ error: 'Email นี้ถูกใช้งานแล้ว' }, { status: 409 })
     }
@@ -35,6 +37,7 @@ export async function POST(req: Request) {
     }
 
     await prisma.$transaction(async (tx) => {
+      const shopAdminRoleId = await getSystemRoleId(SYSTEM_ROLE_CODES.SHOP_ADMIN, tx)
       const shop = await tx.shop.create({
         data: { refCode, name: shopName as string },
       })
@@ -43,7 +46,7 @@ export async function POST(req: Request) {
           email: normalizedEmail,
           password: hashedPassword,
           name: `${firstName} ${lastName}`.trim(),
-          role: 'SHOP_ADMIN',
+          roleId: shopAdminRoleId,
           shopId: shop.id,
           phone: phone as string,
           birthDate: parsedDate,

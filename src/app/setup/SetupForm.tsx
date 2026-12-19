@@ -47,7 +47,7 @@ export default function SetupForm() {
 
   if (done) {
     return (
-      <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '100vh', background: '#f1f5f9' }}>
+      <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '100vh', background: 'var(--page)' }}>
         <Card style={{ width: 480, textAlign: 'center' }}>
           <ShopOutlined style={{ fontSize: 48, color: '#2563eb', marginBottom: 16 }} />
           <Title level={3} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>ตั้งค่าระบบสำเร็จ! <CheckCircle size={24} color="#52c41a" /></Title>
@@ -76,7 +76,7 @@ export default function SetupForm() {
   }
 
   return (
-    <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '100vh', background: '#f1f5f9' }}>
+    <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '100vh', background: 'var(--page)' }}>
       <Card style={{ width: 480 }}>
         <Title level={3} style={{ textAlign: 'center', marginBottom: 4, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
           <Wrench size={22} /> ตั้งค่าระบบครั้งแรก

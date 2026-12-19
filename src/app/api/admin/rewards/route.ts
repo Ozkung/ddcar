@@ -1,16 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { auth } from '@/auth'
 import { prisma } from '@/lib/prisma'
 import { getRootShopId } from '@/lib/shopHierarchy'
-import type { Role } from '@prisma/client'
-
-const REWARD_ADMIN_ROLES: Role[] = ['SUPER_ADMIN', 'SHOP_ADMIN']
+import { PERMISSIONS } from '@/features/rbac/permissions'
+import { requireApiPermission } from '@/features/rbac/rbac.service'
 
 export async function GET() {
-  const session = await auth()
-  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const authResult = await requireApiPermission([PERMISSIONS.MEMBERS_VIEW, PERMISSIONS.REWARDS_MANAGE])
+  if (!authResult.ok) return authResult.response
 
-  const rootShopId = await getRootShopId(session.user.shopId)
+  const rootShopId = await getRootShopId(authResult.access.shopId)
   const rewards = await prisma.reward.findMany({
     where: { rootShopId },
     orderBy: { createdAt: 'asc' },
@@ -19,11 +17,8 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
-  const session = await auth()
-  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-  if (!REWARD_ADMIN_ROLES.includes(session.user.role)) {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
-  }
+  const authResult = await requireApiPermission(PERMISSIONS.REWARDS_MANAGE)
+  if (!authResult.ok) return authResult.response
 
   const { name, description, pointsCost, stock } = await req.json()
   const parsedPointsCost = Number(pointsCost)
@@ -39,7 +34,7 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  const rootShopId = await getRootShopId(session.user.shopId)
+  const rootShopId = await getRootShopId(authResult.access.shopId)
   const reward = await prisma.reward.create({
     data: {
       rootShopId,

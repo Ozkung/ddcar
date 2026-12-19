@@ -1,22 +1,18 @@
-import { auth } from '@/auth'
-import { redirect } from 'next/navigation'
 import { prisma } from '@/lib/prisma'
-import StockTable from './StockTable'
+import StockTable from '@/features/stock/components/StockTable'
+import { hasPermission, PERMISSIONS } from '@/features/rbac/permissions'
+import { requirePagePermission } from '@/features/rbac/rbac.service'
 
 export default async function StockPage() {
-  const session = await auth()
-  if (!session) redirect('/login')
-
-  const { role, shopId } = session.user
-  if (role === 'TECH') redirect('/')
+  const access = await requirePagePermission(PERMISSIONS.STOCK_VIEW, '/')
 
   const items = await prisma.stockItem.findMany({
-    where: { shopId },
+    where: { shopId: access.shopId },
     orderBy: { name: 'asc' },
   })
 
-  const data = items.map(i => ({ ...i, availableQty: i.quantity - i.reserved }))
-  const canEdit = role === 'SUPER_ADMIN' || role === 'SHOP_ADMIN'
+  const data = items.map(i => ({ ...i, costPrice: Number(i.costPrice), availableQty: i.quantity - i.reserved }))
+  const canEdit = hasPermission(access, PERMISSIONS.STOCK_MANAGE)
 
   return (
     <div style={{ padding: '1.5rem 2rem' }}>
