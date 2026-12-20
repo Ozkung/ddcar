@@ -79,6 +79,10 @@ export default function AppShell({ user, pendingTransferCount, children }: Props
         key: '/admin/setup/line-oa',
         icon: <MessageOutlined />,
         label: <Link href="/admin/setup/line-oa">Setup LINE OA</Link>,
+      }, {
+        key: '/admin/setup/liff-registrations',
+        icon: <CarOutlined />,
+        label: <Link href="/admin/setup/liff-registrations">เพิ่มรถให้ลูกค้า</Link>,
       }],
     }] : []),
     ...(canSeeMembers ? [{
@@ -91,7 +95,9 @@ export default function AppShell({ user, pendingTransferCount, children }: Props
   // Match active key: exact for '/', prefix for others
   const selectedKey = pathname.startsWith('/admin/setup/line-oa')
     ? '/admin/setup/line-oa'
-    : navItems.find(item => pathname.startsWith(item.key))?.key ?? ''
+    : pathname.startsWith('/admin/setup/liff-registrations')
+      ? '/admin/setup/liff-registrations'
+      : navItems.find(item => pathname.startsWith(item.key))?.key ?? ''
 
   const siderWidth = 220
   const collapsedWidth = 64

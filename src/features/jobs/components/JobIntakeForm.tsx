@@ -3,18 +3,31 @@
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import {
-  Form, Steps, Button, Input, DatePicker, TimePicker,
-  InputNumber, Select, Checkbox, Upload, message, Card, Typography, Divider,
+  Form, Button, Input, DatePicker, TimePicker,
+  InputNumber, Select, Checkbox, Upload, message,
   AutoComplete, Modal,
 } from 'antd'
-import { InboxOutlined, PlusOutlined, DeleteOutlined } from '@ant-design/icons'
+import {
+  InboxOutlined, PlusOutlined, DeleteOutlined, CarOutlined, CalendarOutlined,
+  UserOutlined, ToolOutlined, FileTextOutlined, AppstoreOutlined, PictureOutlined,
+  CheckOutlined, ArrowLeftOutlined, ArrowRightOutlined, SaveOutlined, InfoCircleOutlined,
+} from '@ant-design/icons'
 import type { UploadFile } from 'antd/es/upload/interface'
 import dayjs from 'dayjs'
 import { JOB_STATUS } from '../job-status'
+import styles from './JobIntakeForm.module.css'
 
 const { TextArea } = Input
 const { Dragger } = Upload
-const { Title } = Typography
+
+const INTAKE_STEPS = [
+  { label: 'เบื้องต้น', title: 'ข้อมูลรับรถ', description: 'ระบุวัน เวลา และช่างผู้รับงาน', icon: <CalendarOutlined /> },
+  { label: 'ลูกค้าและรถ', title: 'ข้อมูลลูกค้าและรถ', description: 'ค้นหาสมาชิกหรือกรอกข้อมูลรถเข้าซ่อม', icon: <UserOutlined /> },
+  { label: 'อาการ', title: 'อาการที่ลูกค้าแจ้ง', description: 'เลือกระบบที่มีปัญหาและเพิ่มรายละเอียด', icon: <ToolOutlined /> },
+  { label: 'ผลและราคา', title: 'ผลตรวจและราคา', description: 'บันทึกสาเหตุ ราคาประเมิน และสถานะงาน', icon: <FileTextOutlined /> },
+  { label: 'อะไหล่', title: 'อะไหล่ที่ใช้', description: 'เพิ่มรายการจากคลังอะไหล่ได้ตามต้องการ', icon: <AppstoreOutlined /> },
+  { label: 'รูปภาพ', title: 'รูปภาพประกอบ', description: 'แนบภาพรถหรืออาการก่อนซ่อม แล้วบันทึกใบงาน', icon: <PictureOutlined /> },
+]
 
 const SYMPTOMS = [
   'ระบบเครื่องยนต์',
@@ -42,6 +55,7 @@ interface PartRow { stockItemId: string; quantity: number }
 export default function IntakeFormPage() {
   const router = useRouter()
   const [form] = Form.useForm()
+  const values = Form.useWatch([], form) ?? {}
   const [step, setStep] = useState(0)
   const [fileList, setFileList] = useState<UploadFile[]>([])
   const [loading, setLoading] = useState(false)
@@ -175,34 +189,71 @@ export default function IntakeFormPage() {
     }
   }
 
-  const STEP_LABELS = ['1. เบื้องต้น', '2. ลูกค้า/รถ', '3. อาการ', '4. ผลและราคา', '5. อะไหล่', '6. รูปภาพ']
+  const activeStep = INTAKE_STEPS[step]
+  const price = typeof values.totalPrice === 'number'
+    ? new Intl.NumberFormat('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(values.totalPrice)
+    : '—'
 
   return (
-    <div style={{ minHeight: 'calc(100vh - 48px)', background: 'var(--page)', display: 'flex', justifyContent: 'center', alignItems: 'flex-start', padding: '32px 16px' }}>
-      <Card style={{ width: '100%', maxWidth: 560, borderRadius: 16, boxShadow: '0 10px 25px rgba(0,0,0,0.06)' }}>
+    <main className={styles.page}>
+      <div className={styles.container}>
+        <header className={styles.header}>
+          <div className={styles.headerIcon}><CarOutlined /></div>
+          <div className={styles.headerText}>
+            <div className={styles.eyebrow}>งานบริการ / รับรถใหม่</div>
+            <h1>รับรถเข้าซ่อม</h1>
+            <p>สร้างใบงานและบันทึกข้อมูลรถเข้ารับบริการ</p>
+          </div>
+          <div className={styles.stepBadge}>ขั้นตอน {step + 1} / {INTAKE_STEPS.length}</div>
+        </header>
 
-        <Steps
-          current={step}
-          size="small"
-          style={{ marginBottom: 28 }}
-          items={[
-            { title: 'เบื้องต้น' },
-            { title: 'ลูกค้า/รถ' },
-            { title: 'อาการ' },
-            { title: 'ผล/ราคา' },
-            { title: 'อะไหล่' },
-            { title: 'รูปภาพ' },
-          ]}
-        />
+        <div className={styles.progressTrack} aria-label={`ขั้นตอนที่ ${step + 1} จาก ${INTAKE_STEPS.length}`}>
+          <div className={styles.progressFill} style={{ width: `${((step + 1) / INTAKE_STEPS.length) * 100}%` }} />
+        </div>
+
+        <div className={styles.workspace}>
+          <aside className={styles.sidebar}>
+            <div className={styles.sidebarTitle}>ขั้นตอนการรับรถ</div>
+            <nav className={styles.stepList} aria-label="ขั้นตอนการรับรถ">
+              {INTAKE_STEPS.map((item, index) => (
+                <button
+                  key={item.label}
+                  type="button"
+                  className={`${styles.stepButton} ${index === step ? styles.currentStep : ''} ${index < step ? styles.completedStep : ''}`}
+                  disabled={index > step || loading}
+                  aria-current={index === step ? 'step' : undefined}
+                  onClick={() => setStep(index)}
+                >
+                  <span className={styles.stepIcon}>{index < step ? <CheckOutlined /> : item.icon}</span>
+                  <span className={styles.stepText}><small>ขั้นตอน {index + 1}</small><strong>{item.label}</strong></span>
+                </button>
+              ))}
+            </nav>
+            <div className={styles.summary}>
+              <div className={styles.summaryTitle}>สรุปใบงาน</div>
+              <dl>
+                <div><dt>ทะเบียนรถ</dt><dd>{values.licensePlate || '—'}</dd></div>
+                <div><dt>ลูกค้า</dt><dd>{values.customerName || '—'}</dd></div>
+                <div><dt>ราคา</dt><dd>{price === '—' ? price : `${price} ฿`}</dd></div>
+              </dl>
+            </div>
+          </aside>
+
+          <section className={styles.formPanel}>
+            <div className={styles.sectionHeader}>
+              <span className={styles.sectionIcon}>{activeStep.icon}</span>
+              <div>
+                <div className={styles.sectionKicker}>ขั้นตอน {step + 1}</div>
+                <h2>{activeStep.title}</h2>
+                <p>{activeStep.description}</p>
+              </div>
+            </div>
 
         <Form form={form} layout="vertical" requiredMark={false}>
 
           {/* ── Step 1: Basic Info + Technician ─────────────── */}
           <div style={{ display: step === 0 ? 'block' : 'none' }}>
-            <Title level={5} style={{ borderLeft: '4px solid #2563eb', paddingLeft: 10, marginBottom: 20 }}>
-              {STEP_LABELS[0]}
-            </Title>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+            <div className={styles.fieldGrid}>
               <Form.Item name="date" label="วันที่รับรถ" rules={[{ required: true, message: 'กรุณาเลือกวันที่' }]}>
                 <DatePicker style={{ width: '100%' }} placeholder="เลือกวันที่" />
               </Form.Item>
@@ -221,9 +272,6 @@ export default function IntakeFormPage() {
 
           {/* ── Step 2: Customer & Vehicle ───────────────────── */}
           <div style={{ display: step === 1 ? 'block' : 'none' }}>
-            <Title level={5} style={{ borderLeft: '4px solid #2563eb', paddingLeft: 10, marginBottom: 20 }}>
-              {STEP_LABELS[1]}
-            </Title>
             <Form.Item label="ค้นหาสมาชิก (เบอร์โทร)">
               <AutoComplete
                 options={memberOptions.map(m => ({ value: m.id, label: `${m.name} (${m.phone})` }))}
@@ -243,7 +291,7 @@ export default function IntakeFormPage() {
             <Form.Item name="phone" label="เบอร์โทรศัพท์ (สำคัญมาก)" rules={[{ required: true, message: 'กรุณาระบุเบอร์โทร' }]}>
               <Input placeholder="08X-XXX-XXXX" />
             </Form.Item>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+            <div className={styles.fieldGrid}>
               <Form.Item name="licensePlate" label="ทะเบียนรถ" rules={[{ required: true, message: 'กรุณาระบุทะเบียน' }]}>
                 <Input placeholder="กข 1234" />
               </Form.Item>
@@ -255,16 +303,13 @@ export default function IntakeFormPage() {
 
           {/* ── Step 3: Symptoms ─────────────────────────────── */}
           <div style={{ display: step === 2 ? 'block' : 'none' }}>
-            <Title level={5} style={{ borderLeft: '4px solid #2563eb', paddingLeft: 10, marginBottom: 20 }}>
-              {STEP_LABELS[2]}
-            </Title>
             <Form.Item name="symptoms" label="เลือกระบบที่มีปัญหา">
-              <Checkbox.Group style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <Checkbox.Group className={styles.symptomGrid}>
                 {SYMPTOMS.map(s => (
                   <Checkbox
                     key={s}
                     value={s}
-                    style={{ background: 'var(--surface)', padding: '10px 14px', borderRadius: 8, marginInlineStart: 0, width: '100%' }}
+                    className={`${styles.symptomOption} ${(values.symptoms ?? []).includes(s) ? styles.symptomSelected : ""}`}
                   >
                     {s}
                   </Checkbox>
@@ -274,16 +319,11 @@ export default function IntakeFormPage() {
             <Form.Item name="notes" label="รายละเอียดเพิ่มเติม">
               <TextArea rows={2} placeholder="อาการอื่น ๆ ที่ลูกค้าแจ้ง" />
             </Form.Item>
-            <div style={{ background: 'var(--warning-bg)', border: '1px dashed #f97316', padding: '12px 16px', borderRadius: 8, fontSize: '0.875rem', color: 'var(--warning-text)', fontStyle: 'italic' }}>
-              <strong>ธุรการพูด:</strong> "เดี๋ยวช่างนัทจะเช็คอย่างละเอียดและโทรแจ้งราคาก่อนซ่อมนะคะ"
-            </div>
+            <div className={styles.hint}><InfoCircleOutlined /> บันทึกอาการเพิ่มเติมที่ลูกค้าแจ้ง เพื่อให้ช่างตรวจสอบได้ครบถ้วน</div>
           </div>
 
           {/* ── Step 4: Result & Price ───────────────────────── */}
           <div style={{ display: step === 3 ? 'block' : 'none' }}>
-            <Title level={5} style={{ borderLeft: '4px solid #2563eb', paddingLeft: 10, marginBottom: 20 }}>
-              {STEP_LABELS[3]}
-            </Title>
             <Form.Item name="cause" label="สาเหตุที่พบ / อะไหล่" rules={[{ required: true, message: 'กรุณาระบุสาเหตุ' }]}>
               <TextArea rows={3} placeholder="เช่น ผ้าเบรคหมด, น้ำมันเครื่องรั่ว" />
             </Form.Item>
@@ -297,14 +337,9 @@ export default function IntakeFormPage() {
 
           {/* ── Step 5: Parts ────────────────────────────────── */}
           <div style={{ display: step === 4 ? 'block' : 'none' }}>
-            <Title level={5} style={{ borderLeft: '4px solid #2563eb', paddingLeft: 10, marginBottom: 8 }}>
-              {STEP_LABELS[4]}
-            </Title>
-            <p style={{ color: 'var(--muted)', fontSize: '0.875rem', marginBottom: 16 }}>
-              เลือกอะไหล่จากคลังที่ใช้ในงานนี้ (ไม่บังคับ)
-            </p>
+            <div className={styles.hint}><InfoCircleOutlined /> เลือกอะไหล่จากคลังได้ตามต้องการ</div>
             {parts.map((part, index) => (
-              <div key={index} style={{ display: 'grid', gridTemplateColumns: '1fr 100px 32px', gap: 8, marginBottom: 8 }}>
+              <div key={index} className={styles.partRow}>
                 <Select
                   placeholder="เลือกอะไหล่"
                   value={part.stockItemId || undefined}
@@ -336,10 +371,15 @@ export default function IntakeFormPage() {
 
           {/* ── Step 6: Image Upload ─────────────────────────── */}
           <div style={{ display: step === 5 ? 'block' : 'none' }}>
-            <Title level={5} style={{ borderLeft: '4px solid #2563eb', paddingLeft: 10, marginBottom: 20 }}>
-              {STEP_LABELS[5]}
-            </Title>
-            <Dragger
+            <div className={styles.review}>
+              <div className={styles.reviewTitle}><FileTextOutlined /> ตรวจสอบก่อนบันทึก</div>
+              <dl>
+                <div><dt>ลูกค้า</dt><dd>{values.customerName || '—'}</dd></div>
+                <div><dt>ทะเบียนรถ</dt><dd>{values.licensePlate || '—'}</dd></div>
+                <div><dt>ราคาสุทธิ</dt><dd>{price === '—' ? price : `${price} ฿`}</dd></div>
+              </dl>
+            </div>
+            <Dragger className={styles.upload}
               accept=".jpg,.jpeg,.png,.webp"
               maxCount={10}
               fileList={fileList}
@@ -359,26 +399,19 @@ export default function IntakeFormPage() {
           </div>
         </Form>
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 28 }}>
-          {step > 0 ? (
-            <Button onClick={goPrev} disabled={loading}>กลับ</Button>
-          ) : (
-            <div />
-          )}
-          {step < 5 ? (
-            <Button type="primary" onClick={goNext}>ถัดไป →</Button>
-          ) : (
-            <Button
-              type="primary"
-              style={{ background: '#10b981', borderColor: '#10b981' }}
-              onClick={handleSubmit}
-              loading={loading}
-            >
-              บันทึกงาน ✓
-            </Button>
-          )}
+            <div className={styles.formFooter}>
+              <div>
+                {step > 0 && <Button icon={<ArrowLeftOutlined />} onClick={goPrev} disabled={loading}>ย้อนกลับ</Button>}
+              </div>
+              {step < INTAKE_STEPS.length - 1 ? (
+                <Button type="primary" onClick={goNext}>ถัดไป <ArrowRightOutlined /></Button>
+              ) : (
+                <Button type="primary" icon={<SaveOutlined />} onClick={handleSubmit} loading={loading}>บันทึกใบงาน</Button>
+              )}
+            </div>
+          </section>
         </div>
-      </Card>
+      </div>
 
       <Modal title="เพิ่มสมาชิกใหม่" open={quickAddOpen} onCancel={() => setQuickAddOpen(false)} footer={null}>
         <Form layout="vertical" onFinish={quickAddMember} initialValues={{ name: form.getFieldValue('customerName'), phone: form.getFieldValue('phone') }}>
@@ -391,6 +424,6 @@ export default function IntakeFormPage() {
           <Button type="primary" htmlType="submit">เพิ่มสมาชิก</Button>
         </Form>
       </Modal>
-    </div>
+    </main>
   )
 }

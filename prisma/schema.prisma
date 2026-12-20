@@ -66,8 +66,10 @@ model Shop {
   branches      Shop[]          @relation("ShopBranches")
   users         User[]
   roles         Role[]
+  richMenus     LineRichMenu[]
   jobs          Job[]
   members       Member[]
+  liffRegistrations LiffRegistration[]
   rewards       Reward[]
   stockItems    StockItem[]
   transfersFrom StockTransfer[] @relation("TransferFrom")
@@ -370,4 +372,58 @@ model RewardRedemption {
 model JobNumberCounter {
   date  String @id
   value Int
+}
+
+model LineRichMenu {
+  id             String    @id @default(cuid())
+  shopId         String
+  shop           Shop      @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  name           String
+  chatBarText    String    @default("เมนู")
+  selected       Boolean   @default(false)
+  isDefault      Boolean   @default(false)
+  sizeWidth      Int       @default(2500)
+  sizeHeight     Int       @default(1686)
+  layoutKey      String    @default("full-6")
+  imageFilename  String?
+  areas          Json
+  lineRichMenuId String?
+  lastSyncedAt   DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([shopId])
+}
+
+model LiffRegistration {
+  id           String   @id @default(cuid())
+  shopId       String
+  shop         Shop     @relation(fields: [shopId], references: [id])
+  customerName String
+  firstName    String?
+  lastName     String?
+  birthDate    DateTime? @db.Date
+  email        String?
+  phone        String
+  pdpaAcceptedAt DateTime?
+  touAcceptedAt  DateTime?
+  memberId     String?
+  vehicles     LiffVehicle[]
+  createdAt    DateTime @default(now())
+
+  @@index([shopId, phone])
+}
+
+model LiffVehicle {
+  id             String @id @default(cuid())
+  registrationId String
+  registration   LiffRegistration @relation(fields: [registrationId], references: [id], onDelete: Cascade)
+  licensePlate   String
+  vehicleMake    String
+  vehicleModel   String
+  vehicleYear    Int?
+  source         String @default("CUSTOMER")
+  createdAt      DateTime @default(now())
+
+  @@unique([registrationId, licensePlate])
 }
