@@ -17,7 +17,7 @@ export async function POST(
     const { shopId, userId } = authResult.access
 
     const transfer = await prisma.stockTransfer.findUnique({ where: { id } })
-    if (!transfer) return Response.json({ error: 'Not found' }, { status: 404 })
+    if (!transfer) return Response.json({ error: 'ไม่พบข้อมูล' }, { status: 404 })
 
     if (transfer.toShopId !== shopId) {
       return Response.json({ error: 'เฉพาะปลายทางเท่านั้นที่ร้องขอได้' }, { status: 403 })

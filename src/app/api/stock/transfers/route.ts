@@ -32,7 +32,7 @@ export async function GET(req: NextRequest) {
     return moneyResponse(transfers)
   } catch (err) {
     console.error('[GET /api/stock/transfers]', err)
-    return moneyResponse({ error: 'Internal server error' }, { status: 500 })
+    return moneyResponse({ error: 'เกิดข้อผิดพลาดในระบบ' }, { status: 500 })
   }
 }
 
@@ -44,7 +44,7 @@ export async function POST(req: NextRequest) {
     const { shopId, userId } = authResult.access
 
     const body = await req.json().catch(() => null)
-    if (!body) return moneyResponse({ error: 'Invalid request body' }, { status: 400 })
+    if (!body) return moneyResponse({ error: 'ข้อมูลคำขอไม่ถูกต้อง' }, { status: 400 })
 
     const { toShopId, deliveryDate, note, items, type = 'BRANCH', unitPrice } = body
 

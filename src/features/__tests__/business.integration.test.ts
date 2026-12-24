@@ -8,7 +8,7 @@ integration('job, stock and loyalty transactions (PostgreSQL)', () => {
   let points: typeof import('@/features/members/points.service')
   let transfers: typeof import('@/features/stock/stock-transfer.service')
   let status: typeof import('@/features/jobs/job-status').JOB_STATUS
-  let fixture: { shopId: string; staffId: string; destinationId: string; memberId: string; otherId: string; thirdId: string; rewardId: string; itemId: string; date: string }
+  let fixture: { shopId: string; staffId: string; destinationId: string; memberId: string; otherId: string; thirdId: string; rewardId: string; itemId: string; vehicleId: string; date: string }
 
   beforeAll(async () => {
     process.env.DATABASE_URL = process.env.TEST_DATABASE_URL
@@ -28,17 +28,23 @@ integration('job, stock and loyalty transactions (PostgreSQL)', () => {
       prisma.member.create({ data: { rootShopId: shop.id, name: phone, phone, pointsBalance: phone === 'one' ? 100 : 0 } })))
     const reward = await prisma.reward.create({ data: { rootShopId: shop.id, name: 'Reward', pointsCost: 80, stock: 2 } })
     const item = await prisma.stockItem.create({ data: { shopId: shop.id, name: 'Filter', category: 'Parts', unit: 'piece', quantity: 5, costPrice: 100 } })
+    const vin = randomUUID().replace(/-/g, '').toUpperCase().slice(0, 17)
+    const vehicle = await prisma.vehicle.create({ data: {
+      rootShopId: shop.id, vehicleKey: `TEST-${randomUUID()}`, identityType: 'REAL_VIN',
+      plateRaw: 'TEST', plateNorm: 'TEST', vin, vinNorm: vin, currentOwnerId: members[0].id,
+    } })
     fixture = { shopId: shop.id, staffId: staff.id, destinationId: destination.id, memberId: members[0].id, otherId: members[1].id,
-      thirdId: members[2].id, rewardId: reward.id, itemId: item.id, date: `${randomInt(3000, 9000)}-01-01` }
+      thirdId: members[2].id, rewardId: reward.id, itemId: item.id, vehicleId: vehicle.id, date: `${randomInt(3000, 9000)}-01-01` }
   })
 
   afterEach(async () => {
     if (!fixture) return
-    const { shopId, staffId, destinationId, memberId, otherId, thirdId, rewardId, date } = fixture
+    const { shopId, staffId, destinationId, memberId, otherId, thirdId, rewardId, vehicleId, date } = fixture
     const memberIds = [memberId, otherId, thirdId]
     await prisma.pointTransaction.deleteMany({ where: { memberId: { in: memberIds } } })
     await prisma.rewardRedemption.deleteMany({ where: { memberId: { in: memberIds } } })
     await prisma.job.deleteMany({ where: { shopId } })
+    await prisma.vehicle.delete({ where: { id: vehicleId } })
     const items = await prisma.stockItem.findMany({ where: { shopId: { in: [shopId, destinationId] } }, select: { id: true } })
     await prisma.stockTransfer.deleteMany({ where: { fromShopId: shopId } })
     await prisma.stockAdjustLog.deleteMany({ where: { stockItemId: { in: items.map(i => i.id) } } })
@@ -56,7 +62,7 @@ integration('job, stock and loyalty transactions (PostgreSQL)', () => {
 
   function input() {
     return { date: fixture.date, time: '10:00', customerName: 'Customer', phone: '123',
-      licensePlate: 'TEST', odometer: 100, symptoms: [], cause: 'Service', totalPrice: 1000,
+      licensePlate: 'TEST', vehicleId: fixture.vehicleId, odometer: 100, symptoms: [], cause: 'Service', totalPrice: 1000,
       status: status.approved, memberId: fixture.memberId, parts: [{ stockItemId: fixture.itemId, quantity: 2 }] }
   }
 

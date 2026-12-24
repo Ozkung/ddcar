@@ -14,7 +14,7 @@ export async function PATCH(
 
   const rootShopId = await getRootShopId(authResult.access.shopId)
   const existing = await prisma.reward.findFirst({ where: { id, rootShopId } })
-  if (!existing) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+  if (!existing) return NextResponse.json({ error: 'ไม่พบข้อมูล' }, { status: 404 })
 
   const body = await req.json()
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -55,7 +55,7 @@ export async function DELETE(
 
   const rootShopId = await getRootShopId(authResult.access.shopId)
   const existing = await prisma.reward.findFirst({ where: { id, rootShopId } })
-  if (!existing) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+  if (!existing) return NextResponse.json({ error: 'ไม่พบข้อมูล' }, { status: 404 })
 
   await prisma.reward.update({ where: { id }, data: { isActive: false } })
   return NextResponse.json({ success: true })

@@ -52,7 +52,7 @@ export function approveStockTransfer(id: string, userId: string) {
 export function finishStockTransfer(id: string, action: 'DELIVERED' | 'CANCELLED', userId: string) {
   return runTransaction(async tx => {
     const transfer = await tx.stockTransfer.findUnique({ where: { id }, include: { items: { include: { stockItem: true } } } })
-    if (!transfer) throw new BusinessError('Not found', 404)
+    if (!transfer) throw new BusinessError('ไม่พบข้อมูล', 404)
     if (action === 'DELIVERED' && !['IN_TRANSIT', 'DISPUTED'].includes(transfer.status)) throw new BusinessError('ไม่สามารถยืนยันรับรายการนี้ได้')
     if (action === 'CANCELLED' && !['PENDING', 'IN_TRANSIT', 'DISPUTED'].includes(transfer.status)) throw new BusinessError('ไม่สามารถยกเลิกรายการนี้ได้')
     if (transfer.status !== 'PENDING') {

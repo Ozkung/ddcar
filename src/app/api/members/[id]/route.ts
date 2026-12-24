@@ -16,7 +16,7 @@ export async function GET(
   const rootShopId = await getRootShopId(authResult.access.shopId)
 
   const member = await prisma.member.findFirst({
-    where: { id, rootShopId },
+    where: { id, rootShopId, deletedAt: null },
     include: {
       transactions: { orderBy: { createdAt: 'desc' }, take: 50 },
       jobs: {
@@ -26,7 +26,8 @@ export async function GET(
       },
     },
   })
-  if (!member) return moneyResponse({ error: 'Not found' }, { status: 404 })
+  if (!member) return moneyResponse({ error: 'ไม่พบข้อมูล' }, { status: 404 })
 
   return moneyResponse(member)
 }
+

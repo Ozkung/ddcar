@@ -49,6 +49,69 @@ enum PointTxnType {
   ADJUST
 }
 
+enum MemberType {
+  PERSON
+  COMPANY
+}
+
+enum MemberSource {
+  WALK_IN
+  LINE_LIFF
+  PHONE
+  OTHER
+}
+
+enum MemberStatus {
+  PROSPECT
+  ACTIVE
+  INACTIVE
+}
+
+enum VehicleIdentityType {
+  REAL_VIN
+  PLACEHOLDER
+}
+
+enum VehicleOwnerRole {
+  OWNER
+  DRIVER
+}
+
+enum LeadStatus {
+  NEW
+  CONTACTED
+  QUALIFIED
+  WON
+  LOST
+}
+
+enum DealStage {
+  OPEN
+  QUOTED
+  NEGOTIATING
+  WON
+  LOST
+}
+
+enum QuotationStatus {
+  DRAFT
+  SENT
+  ACCEPTED
+  REJECTED
+  EXPIRED
+}
+
+enum CrmActivityType {
+  NOTE
+  CALL
+  LINE
+  FOLLOW_UP
+  APPOINTMENT
+  STATUS_CHANGE
+  VEHICLE_TRANSFER
+  SYSTEM
+}
+
 model Shop {
   id            String          @id @default(cuid())
   refCode       String          @unique
@@ -69,6 +132,12 @@ model Shop {
   richMenus     LineRichMenu[]
   jobs          Job[]
   members       Member[]
+  vehicles      Vehicle[]
+  leads         Lead[]
+  deals         Deal[]
+  quotations    Quotation[]
+  crmActivities CrmActivity[]
+  vehicleKeyCounter VehicleKeyCounter?
   liffRegistrations LiffRegistration[]
   rewards       Reward[]
   stockItems    StockItem[]
@@ -162,16 +231,22 @@ model Job {
   createdBy    String?
   assignedTo   String?
   memberId     String?
+  vehicleId    String?
   stockStatus  String    @default("none")
   shop         Shop?     @relation(fields: [shopId], references: [id])
   creator      User?     @relation("CreatedBy", fields: [createdBy], references: [id])
   assignedUser User?     @relation("AssignedJobs", fields: [assignedTo], references: [id])
   member       Member?   @relation(fields: [memberId], references: [id])
+  vehicle      Vehicle?  @relation(fields: [vehicleId], references: [id])
   createdAt    DateTime  @default(now())
   images       Image[]
   jobParts     JobPart[]
   transfer     JobTransfer?
   pointTransactions PointTransaction[]
+  activities   CrmActivity[]
+  wonDeals     Deal[]    @relation("DealWonJob")
+
+  @@index([vehicleId])
 }
 
 model Image {
@@ -310,17 +385,229 @@ model Member {
   id            String     @id @default(cuid())
   rootShopId    String
   rootShop      Shop       @relation(fields: [rootShopId], references: [id])
+  memberCode    String?
+  type          MemberType @default(PERSON)
   name          String
+  firstName     String?
+  lastName      String?
   phone         String
+  phoneNorm     String?
+  email         String?
+  emailNorm     String?
+  lineUserId    String?
+  birthDate     DateTime?
+  address       String?
+  source        MemberSource @default(WALK_IN)
+  status        MemberStatus @default(ACTIVE)
+  assignedToUserId String?
   pointsBalance Int        @default(0)
   tier          MemberTier @default(SILVER)
   isActive      Boolean    @default(true)
+  pdpaConsentAt      DateTime?
+  marketingConsentAt DateTime?
+  consentVersion     String?
+  mergedIntoId  String?
+  mergedInto    Member?    @relation("MemberMerge", fields: [mergedIntoId], references: [id])
+  merges        Member[]   @relation("MemberMerge")
+  deletedAt     DateTime?
+  deletedBy     String?
   createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt @default(now())
   jobs          Job[]
   transactions  PointTransaction[]
   redemptions   RewardRedemption[]
+  liffRegistrations LiffRegistration[]
+  vehicleOwnerships MemberVehicle[]
+  ownedVehicles Vehicle[]  @relation("CurrentOwner")
+  leads         Lead[]
+  deals         Deal[]
+  quotations    Quotation[]
+  activities    CrmActivity[]
 
-  @@unique([rootShopId, phone])
+  @@index([rootShopId, phoneNorm])
+  @@index([rootShopId, emailNorm])
+  @@index([rootShopId, lineUserId])
+  @@index([rootShopId, deletedAt])
+}
+
+model Vehicle {
+  id             String              @id @default(cuid())
+  rootShopId     String
+  rootShop       Shop                @relation(fields: [rootShopId], references: [id])
+  plateRaw       String?
+  plateNorm      String?
+  vin            String?
+  vinNorm        String?
+  vehicleKey     String
+  identityType   VehicleIdentityType @default(PLACEHOLDER)
+  brand          String?
+  model          String?
+  year           Int?
+  color          String?
+  currentOwnerId String?
+  currentOwner   Member?             @relation("CurrentOwner", fields: [currentOwnerId], references: [id])
+  deletedAt      DateTime?
+  deletedBy      String?
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt @default(now())
+  owners         MemberVehicle[]
+  jobs           Job[]
+  leads          Lead[]
+  deals          Deal[]
+  quotations     Quotation[]
+  activities     CrmActivity[]
+
+  @@index([rootShopId, plateNorm])
+  @@index([rootShopId, vehicleKey])
+  @@index([currentOwnerId])
+}
+
+model VehicleKeyCounter {
+  rootShopId String @id
+  value      Int
+  rootShop   Shop   @relation(fields: [rootShopId], references: [id], onDelete: Cascade)
+}
+
+model MemberVehicle {
+  id        String           @id @default(cuid())
+  memberId  String
+  vehicleId String
+  member    Member           @relation(fields: [memberId], references: [id])
+  vehicle   Vehicle          @relation(fields: [vehicleId], references: [id])
+  role      VehicleOwnerRole @default(OWNER)
+  isCurrent Boolean          @default(true)
+  fromAt    DateTime         @default(now())
+  toAt      DateTime?
+  note      String?
+  createdBy String?
+  deletedAt DateTime?
+  deletedBy String?
+
+  @@index([vehicleId, isCurrent])
+  @@index([memberId, isCurrent])
+}
+
+model Lead {
+  id           String       @id @default(cuid())
+  rootShopId   String
+  rootShop     Shop         @relation(fields: [rootShopId], references: [id])
+  memberId     String?
+  member       Member?      @relation(fields: [memberId], references: [id])
+  vehicleId    String?
+  vehicle      Vehicle?     @relation(fields: [vehicleId], references: [id])
+  title        String
+  source       MemberSource @default(OTHER)
+  status       LeadStatus   @default(NEW)
+  note         String?
+  assignedToUserId String?
+  wonDealId    String?
+  deletedAt    DateTime?
+  deletedBy    String?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt @default(now())
+  deals        Deal[]
+  activities   CrmActivity[]
+
+  @@index([rootShopId, status])
+  @@index([memberId])
+}
+
+model Deal {
+  id             String    @id @default(cuid())
+  rootShopId     String
+  rootShop       Shop      @relation(fields: [rootShopId], references: [id])
+  memberId       String
+  member         Member    @relation(fields: [memberId], references: [id])
+  vehicleId      String?
+  vehicle        Vehicle?  @relation(fields: [vehicleId], references: [id])
+  leadId         String?
+  lead           Lead?     @relation(fields: [leadId], references: [id])
+  title          String
+  stage          DealStage @default(OPEN)
+  expectedAmount Decimal?  @db.Decimal(14, 2)
+  wonJobId       String?
+  wonJob         Job?      @relation("DealWonJob", fields: [wonJobId], references: [id])
+  closedAt       DateTime?
+  note           String?
+  assignedToUserId String?
+  deletedAt      DateTime?
+  deletedBy      String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt @default(now())
+  quotations     Quotation[]
+  activities     CrmActivity[]
+
+  @@index([rootShopId, stage])
+  @@index([memberId])
+}
+
+model Quotation {
+  id         String          @id @default(cuid())
+  rootShopId String
+  rootShop   Shop            @relation(fields: [rootShopId], references: [id])
+  quoteNo    String
+  dealId     String?
+  deal       Deal?           @relation(fields: [dealId], references: [id])
+  memberId   String
+  member     Member          @relation(fields: [memberId], references: [id])
+  vehicleId  String?
+  vehicle    Vehicle?        @relation(fields: [vehicleId], references: [id])
+  status     QuotationStatus @default(DRAFT)
+  validUntil DateTime?
+  subtotal   Decimal         @db.Decimal(14, 2)
+  discount   Decimal         @default(0) @db.Decimal(14, 2)
+  total      Decimal         @db.Decimal(14, 2)
+  note       String?
+  createdBy  String?
+  deletedAt  DateTime?
+  deletedBy  String?
+  createdAt  DateTime        @default(now())
+  updatedAt  DateTime        @updatedAt @default(now())
+  items      QuotationItem[]
+
+  @@index([rootShopId, status])
+  @@index([memberId])
+}
+
+model QuotationItem {
+  id          String    @id @default(cuid())
+  quotationId String
+  quotation   Quotation @relation(fields: [quotationId], references: [id])
+  stockItemId String?
+  description String
+  qty         Decimal   @db.Decimal(14, 2)
+  unitPrice   Decimal   @db.Decimal(14, 2)
+  lineTotal   Decimal   @db.Decimal(14, 2)
+  deletedAt   DateTime?
+  deletedBy   String?
+}
+
+model CrmActivity {
+  id         String          @id @default(cuid())
+  rootShopId String
+  rootShop   Shop            @relation(fields: [rootShopId], references: [id])
+  memberId   String?
+  member     Member?         @relation(fields: [memberId], references: [id])
+  vehicleId  String?
+  vehicle    Vehicle?        @relation(fields: [vehicleId], references: [id])
+  jobId      String?
+  job        Job?            @relation(fields: [jobId], references: [id])
+  leadId     String?
+  lead       Lead?           @relation(fields: [leadId], references: [id])
+  dealId     String?
+  deal       Deal?           @relation(fields: [dealId], references: [id])
+  type       CrmActivityType
+  body       String?
+  dueAt      DateTime?
+  doneAt     DateTime?
+  meta       Json?
+  createdBy  String?
+  deletedAt  DateTime?
+  deletedBy  String?
+  createdAt  DateTime        @default(now())
+
+  @@index([memberId, createdAt])
+  @@index([rootShopId, type])
 }
 
 model PointTransaction {
@@ -401,6 +688,7 @@ model LiffRegistration {
   id           String   @id @default(cuid())
   shopId       String
   shop         Shop     @relation(fields: [shopId], references: [id])
+  lineUserId   String?
   customerName String
   firstName    String?
   lastName     String?
@@ -410,10 +698,15 @@ model LiffRegistration {
   pdpaAcceptedAt DateTime?
   touAcceptedAt  DateTime?
   memberId     String?
+  member       Member?  @relation(fields: [memberId], references: [id])
   vehicles     LiffVehicle[]
   createdAt    DateTime @default(now())
+  deletedAt    DateTime?
+  deletedBy    String?
 
   @@index([shopId, phone])
+  @@index([memberId])
+  @@index([lineUserId])
 }
 
 model LiffVehicle {
@@ -424,8 +717,12 @@ model LiffVehicle {
   vehicleMake    String
   vehicleModel   String
   vehicleYear    Int?
+  vin            String?
+  vehicleId      String?
   source         String @default("CUSTOMER")
   createdAt      DateTime @default(now())
+  deletedAt      DateTime?
+  deletedBy      String?
 
   @@unique([registrationId, licensePlate])
 }

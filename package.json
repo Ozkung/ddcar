@@ -7,7 +7,9 @@
     "build": "next build --webpack",
     "start": "next start",
     "test": "jest",
-    "test:integration": "node scripts/run-integration-tests.cjs"
+    "test:coverage": "jest --runInBand --coverage --collectCoverageFrom=\"src/features/jobs/job-status.ts\" --collectCoverageFrom=\"src/features/jobs/job-number.ts\" --collectCoverageFrom=\"src/features/rbac/permissions.ts\" --collectCoverageFrom=\"src/features/shared/money.ts\" --collectCoverageFrom=\"src/features/shared/http.ts\" --collectCoverageFrom=\"src/lib/shopHierarchy.ts\"",
+    "test:integration": "node scripts/run-integration-tests.cjs",
+    "backfill:crm": "node scripts/backfill-crm.cjs"
   },
   "dependencies": {
     "@ant-design/cssinjs": "^2.1.2",

@@ -12,7 +12,7 @@ export async function PATCH(
     const authResult = await requireApiPermission(PERMISSIONS.ROLES_MANAGE)
     if (!authResult.ok) return authResult.response
     const body = await req.json().catch(() => null)
-    if (!body) return Response.json({ error: 'Invalid request body' }, { status: 400 })
+    if (!body) return Response.json({ error: 'ข้อมูลคำขอไม่ถูกต้อง' }, { status: 400 })
     const updated = await updateRole(id, body, authResult.access)
     return Response.json(updated)
   } catch (error) {

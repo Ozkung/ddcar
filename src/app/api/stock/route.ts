@@ -22,7 +22,7 @@ export async function GET(req: NextRequest) {
     return moneyResponse(available ? result.filter(i => i.availableQty > 0) : result)
   } catch (err) {
     console.error('[GET /api/stock]', err)
-    return moneyResponse({ error: 'Internal server error' }, { status: 500 })
+    return moneyResponse({ error: 'เกิดข้อผิดพลาดในระบบ' }, { status: 500 })
   }
 }
 
@@ -58,6 +58,6 @@ export async function POST(req: NextRequest) {
     return moneyResponse(item, { status: 201 })
   } catch (err) {
     console.error('[POST /api/stock]', err)
-    return moneyResponse({ error: 'Internal server error' }, { status: 500 })
+    return moneyResponse({ error: 'เกิดข้อผิดพลาดในระบบ' }, { status: 500 })
   }
 }

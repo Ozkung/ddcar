@@ -45,6 +45,6 @@ export async function GET(_req: NextRequest) {
     return Response.json([...pending, ...accepted])
   } catch (err) {
     console.error('[GET /api/jobs/incoming]', err)
-    return Response.json({ error: 'Internal server error' }, { status: 500 })
+    return Response.json({ error: 'เกิดข้อผิดพลาดในระบบ' }, { status: 500 })
   }
 }

@@ -56,7 +56,7 @@ export async function GET() {
     return Response.json({ myRefCode: myShop?.refCode, accepted, incoming, outgoing })
   } catch (err) {
     console.error('[GET /api/admin/partners]', err)
-    return Response.json({ error: 'Internal server error' }, { status: 500 })
+    return Response.json({ error: 'เกิดข้อผิดพลาดในระบบ' }, { status: 500 })
   }
 }
 
@@ -68,7 +68,7 @@ export async function POST(req: NextRequest) {
     const { isSuperAdmin, shopId } = authResult.access
 
     const body = await req.json().catch(() => null)
-    if (!body) return Response.json({ error: 'Invalid request body' }, { status: 400 })
+    if (!body) return Response.json({ error: 'ข้อมูลคำขอไม่ถูกต้อง' }, { status: 400 })
 
     // SUPER_ADMIN direct creation: { shopAId, shopBId } → creates ACCEPTED immediately
     if (isSuperAdmin && body.shopAId && body.shopBId) {
@@ -81,6 +81,7 @@ export async function POST(req: NextRequest) {
 
       const existing = await prisma.shopPartner.findFirst({
         where: {
+          status: { in: ['PENDING', 'ACCEPTED'] },
           OR: [
             { shopId: shopAId, partnerId: shopBId },
             { shopId: shopBId, partnerId: shopAId },
@@ -90,8 +91,16 @@ export async function POST(req: NextRequest) {
       if (existing) return Response.json({ error: 'เป็นพันธมิตรกันอยู่แล้ว' }, { status: 422 })
 
       await prisma.$transaction([
-        prisma.shopPartner.create({ data: { shopId: shopAId, partnerId: shopBId, status: 'ACCEPTED' } }),
-        prisma.shopPartner.create({ data: { shopId: shopBId, partnerId: shopAId, status: 'ACCEPTED' } }),
+        prisma.shopPartner.upsert({
+          where: { shopId_partnerId: { shopId: shopAId, partnerId: shopBId } },
+          create: { shopId: shopAId, partnerId: shopBId, status: 'ACCEPTED' },
+          update: { status: 'ACCEPTED' },
+        }),
+        prisma.shopPartner.upsert({
+          where: { shopId_partnerId: { shopId: shopBId, partnerId: shopAId } },
+          create: { shopId: shopBId, partnerId: shopAId, status: 'ACCEPTED' },
+          update: { status: 'ACCEPTED' },
+        }),
       ])
       return Response.json({ ok: true }, { status: 201 })
     }
@@ -114,6 +123,7 @@ export async function POST(req: NextRequest) {
     // Check no existing relationship (either direction)
     const existing = await prisma.shopPartner.findFirst({
       where: {
+        status: { in: ['PENDING', 'ACCEPTED'] },
         OR: [
           { shopId, partnerId: targetShop.id },
           { shopId: targetShop.id, partnerId: shopId },
@@ -127,8 +137,10 @@ export async function POST(req: NextRequest) {
       return Response.json({ error: 'มีคำขอรออยู่แล้ว' }, { status: 422 })
     }
 
-    await prisma.shopPartner.create({
-      data: { shopId, partnerId: targetShop.id, status: 'PENDING' },
+    await prisma.shopPartner.upsert({
+      where: { shopId_partnerId: { shopId, partnerId: targetShop.id } },
+      create: { shopId, partnerId: targetShop.id, status: 'PENDING' },
+      update: { status: 'PENDING' },
     })
 
     return Response.json({ ok: true, targetName: targetShop.name }, { status: 201 })
@@ -138,6 +150,6 @@ export async function POST(req: NextRequest) {
       return Response.json({ error: 'มีคำขอหรือความสัมพันธ์นี้อยู่แล้ว' }, { status: 422 })
     }
     console.error('[POST /api/admin/partners]', err)
-    return Response.json({ error: 'Internal server error' }, { status: 500 })
+    return Response.json({ error: 'เกิดข้อผิดพลาดในระบบ' }, { status: 500 })
   }
 }

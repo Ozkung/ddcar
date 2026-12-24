@@ -7,7 +7,7 @@ async function changeBalance(
   tx: Transaction, memberId: string, delta: number,
   details: { type: 'EARN' | 'REDEEM' | 'TRANSFER_IN' | 'TRANSFER_OUT' | 'ADJUST'; jobId?: string; relatedMemberId?: string; rewardRedemptionId?: string; note?: string | null; createdBy?: string },
 ) {
-  const member = await tx.member.findUnique({ where: { id: memberId } })
+  const member = await tx.member.findFirst({ where: { id: memberId, deletedAt: null } })
   if (!member) throw new BusinessError('ไม่พบสมาชิก', 404)
   const balance = member.pointsBalance + delta
   if (!Number.isSafeInteger(delta) || balance < 0 || balance > 2147483647) {
@@ -18,7 +18,7 @@ async function changeBalance(
 }
 
 async function findMember(tx: Transaction, id: string, rootShopId: string) {
-  const member = await tx.member.findFirst({ where: { id, rootShopId, isActive: true } })
+  const member = await tx.member.findFirst({ where: { id, rootShopId, isActive: true, deletedAt: null } })
   if (!member) throw new BusinessError('ไม่พบสมาชิก', 404)
   return member
 }
@@ -27,7 +27,7 @@ export async function earnJobPoints(tx: Transaction, job: { id: string; memberId
   if (!job.memberId) return
   const existing = await tx.pointTransaction.findFirst({ where: { jobId: job.id, type: 'EARN' } })
   if (existing) return
-  const member = await tx.member.findUnique({ where: { id: job.memberId } })
+  const member = await tx.member.findFirst({ where: { id: job.memberId, deletedAt: null } })
   if (!member) return
   const points = pointsForJob(job.totalPrice, member.tier)
   if (points > 0) await changeBalance(tx, member.id, points, { type: 'EARN', jobId: job.id })
@@ -67,3 +67,4 @@ export function redeemReward(input: { memberId: string; rewardId: string; rootSh
     return changeBalance(tx, input.memberId, -reward.pointsCost, { type: 'REDEEM', rewardRedemptionId: redemption.id, createdBy: input.userId })
   })
 }
+

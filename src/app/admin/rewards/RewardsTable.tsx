@@ -81,7 +81,7 @@ export function RewardsTable({ rewards }: { rewards: Reward[] }) {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
         <Title level={4} style={{ margin: 0 }}>ของรางวัล</Title>
         <Space>
-          <Link href="/admin/members"><Button>สมาชิก</Button></Link>
+          <Link href="/admin/crm/customers"><Button>ลูกค้า CRM</Button></Link>
           <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>เพิ่มของรางวัล</Button>
         </Space>
       </div>

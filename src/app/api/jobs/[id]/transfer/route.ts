@@ -16,7 +16,7 @@ export async function POST(
     const { shopId, userId } = authResult.access
 
     const body = await req.json().catch(() => null)
-    if (!body) return Response.json({ error: 'Invalid request body' }, { status: 400 })
+    if (!body) return Response.json({ error: 'ข้อมูลคำขอไม่ถูกต้อง' }, { status: 400 })
 
     const { toShopId, note } = body
     const transfer = await createJobTransfer(id, shopId, toShopId, userId, note)
@@ -45,16 +45,16 @@ export async function PATCH(
     const transfer = job.transfer
 
     const body = await req.json().catch(() => null)
-    if (!body) return Response.json({ error: 'Invalid request body' }, { status: 400 })
+    if (!body) return Response.json({ error: 'ข้อมูลคำขอไม่ถูกต้อง' }, { status: 400 })
     const { action } = body as { action: string }
 
     if (action === 'accept' || action === 'reject') {
       if (transfer.toShopId !== shopId || !hasPermission(access, PERMISSIONS.JOBS_INCOMING_MANAGE)) {
-        return Response.json({ error: 'Forbidden' }, { status: 403 })
+        return Response.json({ error: 'ไม่มีสิทธิ์ดำเนินการ' }, { status: 403 })
       }
     } else if (action === 'cancel') {
       if ((transfer.fromShopId !== shopId && !isSuperAdmin) || !hasPermission(access, PERMISSIONS.JOBS_TRANSFER)) {
-        return Response.json({ error: 'Forbidden' }, { status: 403 })
+        return Response.json({ error: 'ไม่มีสิทธิ์ดำเนินการ' }, { status: 403 })
       }
     } else {
       return Response.json({ error: 'Invalid action' }, { status: 422 })

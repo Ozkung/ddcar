@@ -76,6 +76,6 @@ export async function GET(request: NextRequest) {
     return moneyResponse({ data, total, page, pageSize })
   } catch (err) {
     console.error('[GET /api/jobs]', err)
-    return moneyResponse({ error: 'Internal server error' }, { status: 500 })
+    return moneyResponse({ error: 'เกิดข้อผิดพลาดในระบบ' }, { status: 500 })
   }
 }

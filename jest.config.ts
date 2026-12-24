@@ -1,4 +1,4 @@
-import type { Config } from 'jest'
+﻿import type { Config } from 'jest'
 
 const config: Config = {
   preset: 'ts-jest',
@@ -8,7 +8,7 @@ const config: Config = {
   moduleNameMapper: {
     '^@/(.*)$': '<rootDir>/src/$1',
   },
-  testMatch: ['**/__tests__/**/*.test.ts'],
+  testMatch: ['**/__tests__/**/*.test.ts', '**/__test__/**/*.test.ts'],
 }
 
 export default config

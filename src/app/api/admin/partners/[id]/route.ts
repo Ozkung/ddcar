@@ -15,11 +15,11 @@ export async function PATCH(
     const { isSuperAdmin, shopId } = authResult.access
 
     const record = await prisma.shopPartner.findUnique({ where: { id } })
-    if (!record) return Response.json({ error: 'Not found' }, { status: 404 })
+    if (!record) return Response.json({ error: 'ไม่พบข้อมูล' }, { status: 404 })
 
     // Must be the target (or SUPER_ADMIN) to accept
     if (!isSuperAdmin && record.partnerId !== shopId) {
-      return Response.json({ error: 'Not found' }, { status: 404 })
+      return Response.json({ error: 'ไม่พบข้อมูล' }, { status: 404 })
     }
     if (record.status !== 'PENDING') {
       return Response.json({ error: 'รับได้เฉพาะคำขอที่ยังรออยู่ (PENDING) เท่านั้น' }, { status: 422 })
@@ -30,8 +30,10 @@ export async function PATCH(
       const fresh = await tx.shopPartner.findUnique({ where: { id: record.id } })
       if (!fresh || fresh.status !== 'PENDING') return
       await tx.shopPartner.update({ where: { id: record.id }, data: { status: 'ACCEPTED' } })
-      await tx.shopPartner.create({
-        data: { shopId: record.partnerId, partnerId: record.shopId, status: 'ACCEPTED' },
+      await tx.shopPartner.upsert({
+        where: { shopId_partnerId: { shopId: record.partnerId, partnerId: record.shopId } },
+        create: { shopId: record.partnerId, partnerId: record.shopId, status: 'ACCEPTED' },
+        update: { status: 'ACCEPTED' },
       })
     })
 
@@ -40,7 +42,7 @@ export async function PATCH(
     const e = err as { code?: string }
     if (e.code === 'P2002') return Response.json({ ok: true }) // already accepted concurrently
     console.error('[PATCH /api/admin/partners/[id]]', err)
-    return Response.json({ error: 'Internal server error' }, { status: 500 })
+    return Response.json({ error: 'เกิดข้อผิดพลาดในระบบ' }, { status: 500 })
   }
 }
 
@@ -56,24 +58,25 @@ export async function DELETE(
     const { isSuperAdmin, shopId } = authResult.access
 
     const record = await prisma.shopPartner.findUnique({ where: { id } })
-    if (!record) return Response.json({ error: 'Not found' }, { status: 404 })
+    if (!record) return Response.json({ error: 'ไม่พบข้อมูล' }, { status: 404 })
 
     // Must belong to the relationship (or SUPER_ADMIN)
     if (!isSuperAdmin && record.shopId !== shopId && record.partnerId !== shopId) {
-      return Response.json({ error: 'Not found' }, { status: 404 })
+      return Response.json({ error: 'ไม่พบข้อมูล' }, { status: 404 })
     }
 
     // Delete both directions atomically
     await prisma.$transaction([
-      prisma.shopPartner.delete({ where: { id: record.id } }),
-      prisma.shopPartner.deleteMany({
+      prisma.shopPartner.update({ where: { id: record.id }, data: { status: 'INACTIVE' } }),
+      prisma.shopPartner.updateMany({
         where: { shopId: record.partnerId, partnerId: record.shopId },
+        data: { status: 'INACTIVE' },
       }),
     ])
 
     return Response.json({ ok: true })
   } catch (err) {
     console.error('[DELETE /api/admin/partners/[id]]', err)
-    return Response.json({ error: 'Internal server error' }, { status: 500 })
+    return Response.json({ error: 'เกิดข้อผิดพลาดในระบบ' }, { status: 500 })
   }
 }

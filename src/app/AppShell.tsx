@@ -7,7 +7,7 @@ import { usePathname } from 'next/navigation'
 import {
   CarOutlined, FileTextOutlined, BarChartOutlined,
   AppstoreOutlined, SwapOutlined, TeamOutlined, MenuFoldOutlined, MenuUnfoldOutlined,
-  IdcardOutlined, SettingOutlined, MessageOutlined,
+  IdcardOutlined, SettingOutlined, MessageOutlined, GiftOutlined,
 } from '@ant-design/icons'
 import { Wrench } from 'lucide-react'
 import { UserNav } from './UserNav'
@@ -43,7 +43,8 @@ export default function AppShell({ user, pendingTransferCount, children }: Props
   const canSeeStock = hasPermission(user, PERMISSIONS.STOCK_VIEW)
   const canSeeUsers = hasAnyPermission(user, [PERMISSIONS.USERS_VIEW, PERMISSIONS.ROLES_VIEW])
   const canSeeLineOa = hasPermission(user, PERMISSIONS.SETTINGS_LINE_OA)
-  const canSeeMembers = hasPermission(user, PERMISSIONS.MEMBERS_VIEW)
+  const canSeeCrm = hasAnyPermission(user, [PERMISSIONS.CRM_CUSTOMERS_VIEW, PERMISSIONS.MEMBERS_VIEW])
+  const canSeeRewards = hasPermission(user, PERMISSIONS.REWARDS_MANAGE)
 
   const navItems = [
     ...(canSeeDashboard ? [{
@@ -85,10 +86,15 @@ export default function AppShell({ user, pendingTransferCount, children }: Props
         label: <Link href="/admin/setup/liff-registrations">เพิ่มรถให้ลูกค้า</Link>,
       }],
     }] : []),
-    ...(canSeeMembers ? [{
-      key: '/admin/members',
+    ...(canSeeCrm ? [{
+      key: '/admin/crm/customers',
       icon: <IdcardOutlined />,
-      label: <Link href="/admin/members">สมาชิก</Link>,
+      label: <Link href="/admin/crm/customers">ลูกค้า CRM</Link>,
+    }] : []),
+    ...(canSeeRewards ? [{
+      key: '/admin/rewards',
+      icon: <GiftOutlined />,
+      label: <Link href="/admin/rewards">รางวัล</Link>,
     }] : []),
   ]
 
@@ -219,3 +225,4 @@ export default function AppShell({ user, pendingTransferCount, children }: Props
     </Layout>
   )
 }
+

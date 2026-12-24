@@ -5,7 +5,7 @@ import { requirePagePermission } from '@/features/rbac/rbac.service'
 import { RewardsTable } from './RewardsTable'
 
 export default async function RewardsPage() {
-  const access = await requirePagePermission(PERMISSIONS.REWARDS_MANAGE, '/admin/members')
+  const access = await requirePagePermission(PERMISSIONS.REWARDS_MANAGE, '/admin/crm/customers')
 
   const rootShopId = await getRootShopId(access.shopId)
   const rewards = await prisma.reward.findMany({

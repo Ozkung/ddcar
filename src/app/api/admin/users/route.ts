@@ -44,7 +44,7 @@ export async function POST(req: NextRequest) {
     const actor = authResult.access
 
     const body = await req.json().catch(() => null)
-    if (!body) return Response.json({ error: 'Invalid request body' }, { status: 400 })
+    if (!body) return Response.json({ error: 'ข้อมูลคำขอไม่ถูกต้อง' }, { status: 400 })
     const { name, email, password, roleId, shopId: targetShopId } = body
 
     if (!name?.trim() || !email?.trim() || !password || !roleId) {

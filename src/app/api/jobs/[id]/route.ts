@@ -29,6 +29,7 @@ export async function GET(
       include: {
         images: { select: { id: true, filename: true } },
         jobParts: {
+          where: { quantity: { gt: 0 } },
           include: {
             stockItem: { select: { id: true, name: true, category: true, unit: true } },
           },
@@ -41,12 +42,12 @@ export async function GET(
         },
       },
     })
-    if (!job) return moneyResponse({ error: 'Not found' }, { status: 404 })
+    if (!job) return moneyResponse({ error: 'ไม่พบข้อมูล' }, { status: 404 })
 
     return moneyResponse(job)
   } catch (err) {
     console.error('[GET /api/jobs/[id]]', err)
-    return moneyResponse({ error: 'Internal server error' }, { status: 500 })
+    return moneyResponse({ error: 'เกิดข้อผิดพลาดในระบบ' }, { status: 500 })
   }
 }
 
@@ -99,12 +100,12 @@ export async function PATCH(
 
     // Destination shop: requires jobs.edit_any
     if (isDestinationShop && !canEditAny) {
-      return moneyResponse({ error: 'Forbidden' }, { status: 403 })
+      return moneyResponse({ error: 'ไม่มีสิทธิ์ดำเนินการ' }, { status: 403 })
     }
 
     // Source shop: requires jobs.edit_any or (jobs.edit_own and owner)
     if (!isDestinationShop && !canEditAny && !(canEditOwn && existing.createdBy === userId)) {
-      return moneyResponse({ error: 'Forbidden' }, { status: 403 })
+      return moneyResponse({ error: 'ไม่มีสิทธิ์ดำเนินการ' }, { status: 403 })
     }
 
     const body = await req.json()
@@ -115,9 +116,12 @@ export async function PATCH(
     }
     // The edit form may include unchanged parts after stock has been reserved.
     if (existing.stockStatus !== 'none') delete body.parts
-    const updated = await updateJob(id, body, shopId, userId)
+    const { getRootShopId } = await import('@/lib/shopHierarchy')
+    const rootShopId = await getRootShopId(shopId)
+    const updated = await updateJob(id, body, shopId, userId, rootShopId)
     return moneyResponse(updated)
   } catch (error) {
     return businessResponse(error)
   }
 }
+

@@ -6,11 +6,11 @@ import { JOB_STATUS } from './job-status'
 export function resolveJobTransfer(jobId: string, action: 'accept' | 'reject' | 'cancel', userId: string) {
   return runTransaction(async tx => {
     const transfer = await tx.jobTransfer.findUnique({ where: { jobId }, include: { job: { include: { jobParts: true } } } })
-    if (!transfer || transfer.status !== 'PENDING') throw new BusinessError('transfer ถูกดำเนินการไปแล้ว')
+    if (!transfer || transfer.status !== 'PENDING') throw new BusinessError('รายการโอนงานถูกดำเนินการไปแล้ว')
     if (action === 'accept') {
       if (transfer.job.status === JOB_STATUS.delivered || transfer.job.status === JOB_STATUS.cancelled || transfer.job.stockStatus === 'deducted') throw new BusinessError('ใบงานตัดสต็อกแล้ว')
       if (transfer.job.stockStatus === 'reserved') {
-        await applyJobStock(tx, 'release', transfer.job.jobParts, transfer.fromShopId, jobId, userId)
+        await applyJobStock(tx, 'release', transfer.job.jobParts.filter(p => p.quantity > 0), transfer.fromShopId, jobId, userId)
       }
       await tx.job.update({ where: { id: jobId }, data: { status: JOB_STATUS.transferred, stockStatus: 'none' } })
     }
@@ -38,7 +38,10 @@ export function createJobTransfer(jobId: string, shopId: string, toShopId: strin
       ] } })
       if (!partner) throw new BusinessError('ร้านปลายทางต้องเป็นสาขาหรือพันธมิตร')
     }
-    if (job.transfer) await tx.jobTransfer.delete({ where: { id: job.transfer.id } })
+    if (job.transfer) {
+      await tx.jobTransfer.update({ where: { id: job.transfer.id }, data: { fromShopId: shopId, toShopId, status: 'PENDING', previousJobStatus: job.status, requestedBy: userId, note: note || null } })
+      return tx.jobTransfer.findUniqueOrThrow({ where: { id: job.transfer.id }, include: { toShop: { select: { name: true, refCode: true } } } })
+    }
     return tx.jobTransfer.create({ data: { jobId, fromShopId: shopId, toShopId, previousJobStatus: job.status,
       requestedBy: userId, note: note || null }, include: { toShop: { select: { name: true, refCode: true } } } })
   })

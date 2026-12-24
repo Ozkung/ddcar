@@ -22,12 +22,12 @@ export async function GET(
         adjustLogs: { orderBy: { createdAt: 'desc' }, take: 50 },
       },
     })
-    if (!item) return moneyResponse({ error: 'Not found' }, { status: 404 })
+    if (!item) return moneyResponse({ error: 'ไม่พบข้อมูล' }, { status: 404 })
 
     return moneyResponse({ ...item, availableQty: item.quantity - item.reserved })
   } catch (err) {
     console.error('[GET /api/stock/[id]]', err)
-    return moneyResponse({ error: 'Internal server error' }, { status: 500 })
+    return moneyResponse({ error: 'เกิดข้อผิดพลาดในระบบ' }, { status: 500 })
   }
 }
 
@@ -44,7 +44,7 @@ export async function PATCH(
     const { shopId } = authResult.access
 
     const existing = await prisma.stockItem.findFirst({ where: { id, shopId } })
-    if (!existing) return moneyResponse({ error: 'Not found' }, { status: 404 })
+    if (!existing) return moneyResponse({ error: 'ไม่พบข้อมูล' }, { status: 404 })
 
     const body = await req.json()
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -70,6 +70,6 @@ export async function PATCH(
     return moneyResponse(updated)
   } catch (err) {
     console.error('[PATCH /api/stock/[id]]', err)
-    return moneyResponse({ error: 'Internal server error' }, { status: 500 })
+    return moneyResponse({ error: 'เกิดข้อผิดพลาดในระบบ' }, { status: 500 })
   }
 }

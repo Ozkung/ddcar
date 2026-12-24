@@ -41,7 +41,7 @@ const STATUSES = [JOB_STATUS.approved, JOB_STATUS.inProgress, JOB_STATUS.complet
 
 const STEP_REQUIRED_FIELDS: string[][] = [
   ['date', 'time'],
-  ['customerName', 'phone', 'licensePlate', 'odometer'],
+  [],
   [],
   ['cause', 'totalPrice', 'status'],
   [],
@@ -150,6 +150,7 @@ export default function IntakeFormPage() {
         customerName: values.customerName ?? '',
         phone:        values.phone ?? '',
         licensePlate: values.licensePlate ?? '',
+        vin: values.vin ?? '',
         odometer:     Number(values.odometer ?? 0),
         symptoms:     Array.isArray(values.symptoms) ? values.symptoms : [],
         notes:        values.notes ?? '',
@@ -285,20 +286,23 @@ export default function IntakeFormPage() {
               </Button>
               {memberId && <div style={{ color: '#16a34a', fontSize: 13 }}>ผูกกับสมาชิกแล้ว ✓</div>}
             </Form.Item>
-            <Form.Item name="customerName" label="ชื่อ-นามสกุล ลูกค้า" rules={[{ required: true, message: 'กรุณาระบุชื่อ' }]}>
+            <Form.Item name="customerName" label="ชื่อ-นามสกุล ลูกค้า">
               <Input placeholder="ระบุชื่อ-นามสกุล" />
             </Form.Item>
-            <Form.Item name="phone" label="เบอร์โทรศัพท์ (สำคัญมาก)" rules={[{ required: true, message: 'กรุณาระบุเบอร์โทร' }]}>
+            <Form.Item name="phone" label="เบอร์โทรศัพท์ (สำคัญมาก)">
               <Input placeholder="08X-XXX-XXXX" />
             </Form.Item>
             <div className={styles.fieldGrid}>
-              <Form.Item name="licensePlate" label="ทะเบียนรถ" rules={[{ required: true, message: 'กรุณาระบุทะเบียน' }]}>
+              <Form.Item name="licensePlate" label="ทะเบียนรถ">
                 <Input placeholder="กข 1234" />
               </Form.Item>
-              <Form.Item name="odometer" label="เลขไมล์ (KM)" rules={[{ required: true, message: 'กรุณาระบุเลขไมล์' }]}>
+              <Form.Item name="odometer" label="เลขไมล์ (KM)">
                 <InputNumber style={{ width: '100%' }} min={0} placeholder="0" />
               </Form.Item>
             </div>
+            <Form.Item name="vin" label="เลขตัวถัง (VIN)" rules={[{ required: true, message: 'กรุณากรอกเลขตัวถัง (จำเป็นก่อนออกใบราคา/ใบงาน)' }]}>
+              <Input placeholder="กรอกเลขตัวถัง" maxLength={40} />
+            </Form.Item>
           </div>
 
           {/* ── Step 3: Symptoms ─────────────────────────────── */}
