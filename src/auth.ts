@@ -2,7 +2,11 @@ import NextAuth from 'next-auth'
 import Credentials from 'next-auth/providers/credentials'
 import { prisma } from '@/lib/prisma'
 import bcrypt from 'bcryptjs'
-import { ALL_PERMISSION_CODES, SYSTEM_ROLE_CODES } from '@/features/rbac/permissions'
+import {
+  ALL_PERMISSION_CODES,
+  isForgedSuperAdminRole,
+  isSuperAdminRole,
+} from '@/features/rbac/permissions'
 
 const roleInclude = {
   include: {
@@ -11,6 +15,61 @@ const roleInclude = {
     },
   },
 } as const
+
+type AuthorizedUser = {
+  id: string
+  name: string
+  email: string
+  roleId: string
+  roleCode: string
+  roleName: string
+  roleColor: string
+  permissions: string[]
+  shopId: string
+  shopName: string
+}
+
+type CandidateUser = {
+  id: string
+  name: string
+  email: string
+  password: string
+  shopId: string
+  role: {
+    id: string
+    code: string
+    name: string
+    color: string
+    isSystem: boolean
+    shopId: string | null
+    permissions: { permission: { code: string } }[]
+  }
+}
+
+function toAuthorizedUser(user: CandidateUser, shopName: string): AuthorizedUser | null {
+  // A role carrying the Super Admin code that is not the seeded global one can
+  // only come from tampering: `hasPermission` short-circuits on roleCode, so
+  // honouring it would hand out every permission in the system.
+  if (isForgedSuperAdminRole(user.role)) {
+    console.error(`[auth] refusing login: role ${user.role.id} claims SUPER_ADMIN but is not the global system role`)
+    return null
+  }
+  const permissions = isSuperAdminRole(user.role)
+    ? [...ALL_PERMISSION_CODES]
+    : user.role.permissions.map(rp => rp.permission.code)
+  return {
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    roleId: user.role.id,
+    roleCode: user.role.code,
+    roleName: user.role.name,
+    roleColor: user.role.color,
+    permissions,
+    shopId: user.shopId,
+    shopName,
+  }
+}
 
 export const { handlers, signIn, signOut, auth } = NextAuth({
   providers: [
@@ -31,8 +90,13 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         const normalizedEmail = email.trim().toLowerCase()
 
         if (!refCode || refCode.trim() === '') {
-          // Admin path: email only, role must allow ADMIN login scope
-          const user = await prisma.user.findFirst({
+          // Admin path: e-mail only, role must allow ADMIN login scope.
+          //
+          // E-mail is unique per shop, not globally, so the same address can
+          // exist in several shops. Picking one row (the oldest, say) would let
+          // anyone squat a rival shop admin's address and lock them out, so try
+          // every candidate and let the password decide which account is meant.
+          const candidates = await prisma.user.findMany({
             where: {
               email: normalizedEmail,
               isActive: true,
@@ -41,52 +105,29 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
             include: { shop: true, role: roleInclude },
             orderBy: { createdAt: 'asc' },
           })
-          if (!user) return null
-          const valid = await bcrypt.compare(password, user.password)
-          if (!valid) return null
-          const permissions = user.role.code === SYSTEM_ROLE_CODES.SUPER_ADMIN
-            ? [...ALL_PERMISSION_CODES]
-            : user.role.permissions.map(rp => rp.permission.code)
-          return {
-            id: user.id,
-            name: user.name,
-            email: user.email,
-            roleId: user.role.id,
-            roleCode: user.role.code,
-            roleName: user.role.name,
-            roleColor: user.role.color,
-            permissions,
-            shopId: user.shopId,
-            shopName: user.shop?.name ?? '',
+
+          for (const user of candidates) {
+            if (await bcrypt.compare(password, user.password)) {
+              return toAuthorizedUser(user, user.shop?.name ?? '')
+            }
           }
-        } else {
-          // Staff path: refCode + email, role must allow STAFF login scope
-          const shop = await prisma.shop.findUnique({
-            where: { refCode: refCode.trim().toUpperCase() },
-          })
-          if (!shop) return null
-          const user = await prisma.user.findUnique({
-            where: { email_shopId: { email: normalizedEmail, shopId: shop.id } },
-            include: { role: roleInclude },
-          })
-          if (!user || !user.isActive) return null
-          if (user.role.loginScope !== 'STAFF') return null
-          const valid = await bcrypt.compare(password, user.password)
-          if (!valid) return null
-          const permissions = user.role.permissions.map(rp => rp.permission.code)
-          return {
-            id: user.id,
-            name: user.name,
-            email: user.email,
-            roleId: user.role.id,
-            roleCode: user.role.code,
-            roleName: user.role.name,
-            roleColor: user.role.color,
-            permissions,
-            shopId: user.shopId,
-            shopName: shop.name,
-          }
+          return null
         }
+
+        // Staff path: refCode + email, role must allow STAFF login scope
+        const shop = await prisma.shop.findUnique({
+          where: { refCode: refCode.trim().toUpperCase() },
+        })
+        if (!shop) return null
+        const user = await prisma.user.findUnique({
+          where: { email_shopId: { email: normalizedEmail, shopId: shop.id } },
+          include: { role: roleInclude },
+        })
+        if (!user || !user.isActive) return null
+        if (user.role.loginScope !== 'STAFF') return null
+        const valid = await bcrypt.compare(password, user.password)
+        if (!valid) return null
+        return toAuthorizedUser(user, shop.name)
       },
     }),
   ],

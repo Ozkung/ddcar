@@ -28,6 +28,12 @@ export const PERMISSIONS = {
   ROLES_VIEW: 'roles.view',
   ROLES_MANAGE: 'roles.manage',
   SETTINGS_LINE_OA: 'settings.line_oa',
+  CRM_CUSTOMERS_VIEW: 'crm.customers.view',
+  CRM_CUSTOMERS_MANAGE: 'crm.customers.manage',
+  CRM_VEHICLES_MANAGE: 'crm.vehicles.manage',
+  CRM_SALES_VIEW: 'crm.sales.view',
+  CRM_SALES_MANAGE: 'crm.sales.manage',
+  CRM_QUOTATIONS_MANAGE: 'crm.quotations.manage',
 } as const
 
 export type PermissionCode = typeof PERMISSIONS[keyof typeof PERMISSIONS]
@@ -45,6 +51,12 @@ export const ADMIN_AREA_PERMISSIONS: readonly PermissionCode[] = [
   PERMISSIONS.PARTNERS_VIEW,
   PERMISSIONS.PARTNERS_MANAGE,
   PERMISSIONS.SETTINGS_LINE_OA,
+  PERMISSIONS.CRM_CUSTOMERS_VIEW,
+  PERMISSIONS.CRM_CUSTOMERS_MANAGE,
+  PERMISSIONS.CRM_VEHICLES_MANAGE,
+  PERMISSIONS.CRM_SALES_VIEW,
+  PERMISSIONS.CRM_SALES_MANAGE,
+  PERMISSIONS.CRM_QUOTATIONS_MANAGE,
 ]
 
 export const ROLE_COLOR_OPTIONS = [
@@ -65,6 +77,32 @@ export const ALLOWED_ROLE_COLORS: readonly string[] = ROLE_COLOR_OPTIONS.map(c =
 export interface AccessSubject {
   roleCode: string
   permissions: readonly string[]
+}
+
+/** Role codes that only the seeded global system roles may ever use. */
+export const RESERVED_ROLE_CODES: readonly string[] = Object.values(SYSTEM_ROLE_CODES)
+
+export interface RoleIdentity {
+  code: string
+  isSystem: boolean
+  shopId: string | null
+}
+
+/**
+ * Whether a Role row really is the seeded global Super Admin.
+ *
+ * The code alone is not enough: a shop-scoped role could be named SUPER_ADMIN,
+ * and because `hasPermission` short-circuits on `roleCode` that would grant
+ * every permission in the system. Callers that turn a Role row into an access
+ * subject must gate on this, not on the code.
+ */
+export function isSuperAdminRole(role: RoleIdentity): boolean {
+  return role.code === SYSTEM_ROLE_CODES.SUPER_ADMIN && role.isSystem && role.shopId === null
+}
+
+/** True for a role row that claims the Super Admin code without being it. */
+export function isForgedSuperAdminRole(role: RoleIdentity): boolean {
+  return role.code === SYSTEM_ROLE_CODES.SUPER_ADMIN && !isSuperAdminRole(role)
 }
 
 export function isSuperAdmin(subject: Pick<AccessSubject, 'roleCode'> | null | undefined): boolean {
@@ -97,3 +135,5 @@ export function normalizeRoleCode(input: string): string {
     .replace(/^_+|_+$/g, '')
     .slice(0, 40)
 }
+
+

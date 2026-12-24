@@ -6,10 +6,13 @@ import { BusinessError } from '@/features/shared/transactions'
 import {
   ALL_PERMISSION_CODES,
   ALLOWED_ROLE_COLORS,
+  RESERVED_ROLE_CODES,
   SYSTEM_ROLE_CODES,
   hasAnyPermission,
   hasPermission,
+  isForgedSuperAdminRole,
   isSuperAdmin,
+  isSuperAdminRole,
   normalizeRoleCode,
   type PermissionCode,
 } from './permissions'
@@ -49,6 +52,7 @@ export async function getLiveAccessByUserId(userId: string): Promise<LiveAccess 
           name: true,
           color: true,
           isSystem: true,
+          shopId: true,
           loginScope: true,
           permissions: {
             select: { permission: { select: { code: true } } },
@@ -59,7 +63,15 @@ export async function getLiveAccessByUserId(userId: string): Promise<LiveAccess 
   })
   if (!user || !user.isActive) return null
 
-  const superAdmin = user.role.code === SYSTEM_ROLE_CODES.SUPER_ADMIN
+  // A role carrying the Super Admin code that is not the seeded global one can
+  // only come from tampering or a bad migration. Refuse the session outright
+  // rather than let `hasPermission`'s roleCode short-circuit grant everything.
+  if (isForgedSuperAdminRole(user.role)) {
+    console.error(`[rbac] refusing session: role ${user.role.id} claims SUPER_ADMIN but is not the global system role`)
+    return null
+  }
+
+  const superAdmin = isSuperAdminRole(user.role)
   const permissions = superAdmin
     ? [...ALL_PERMISSION_CODES]
     : user.role.permissions.map(rp => rp.permission.code)
@@ -108,18 +120,18 @@ export async function requireApiPermission(
 ): Promise<{ ok: true; access: LiveAccess } | { ok: false; response: Response }> {
   const session = await auth()
   if (!session?.user?.id) {
-    return { ok: false, response: Response.json({ error: 'Unauthorized' }, { status: 401 }) }
+    return { ok: false, response: Response.json({ error: 'กรุณาเข้าสู่ระบบ' }, { status: 401 }) }
   }
   const access = await getLiveAccessByUserId(session.user.id)
   if (!access) {
-    return { ok: false, response: Response.json({ error: 'Unauthorized' }, { status: 401 }) }
+    return { ok: false, response: Response.json({ error: 'กรุณาเข้าสู่ระบบ' }, { status: 401 }) }
   }
   if (permission !== undefined) {
     const allowed = Array.isArray(permission)
       ? hasAnyPermission(access, permission)
       : hasPermission(access, permission as PermissionCode)
     if (!allowed) {
-      return { ok: false, response: Response.json({ error: 'Forbidden' }, { status: 403 }) }
+      return { ok: false, response: Response.json({ error: 'ไม่มีสิทธิ์ดำเนินการ' }, { status: 403 }) }
     }
   }
   return { ok: true, access }
@@ -186,7 +198,7 @@ export async function listRolesForAccess(access: Pick<LiveAccess, 'shopId' | 'is
     loginScope: r.loginScope,
     shopId: r.shopId,
     shopName: r.shop?.name ?? null,
-    permissionCodes: r.code === SYSTEM_ROLE_CODES.SUPER_ADMIN
+    permissionCodes: isSuperAdminRole(r)
       ? [...ALL_PERMISSION_CODES]
       : r.permissions.map(rp => rp.permission.code),
     userCount: r._count.users,
@@ -205,6 +217,9 @@ export async function resolveAssignableRole(
     select: { id: true, code: true, name: true, shopId: true, isSystem: true },
   })
   if (!role) throw new BusinessError('ไม่พบ Role ที่เลือก', 404)
+  if (isForgedSuperAdminRole(role)) {
+    throw new BusinessError('Role นี้ไม่ถูกต้อง กรุณาติดต่อผู้ดูแลระบบ', 422)
+  }
   if (role.code === SYSTEM_ROLE_CODES.SUPER_ADMIN && !actor.isSuperAdmin) {
     throw new BusinessError('ไม่มีสิทธิ์กำหนด Role Super Admin', 403)
   }
@@ -212,7 +227,7 @@ export async function resolveAssignableRole(
     throw new BusinessError('Role นี้ไม่ได้อยู่ในร้านของผู้ใช้งาน', 422)
   }
   if (!actor.isSuperAdmin && role.shopId !== null && role.shopId !== actor.shopId) {
-    throw new BusinessError('Forbidden', 403)
+    throw new BusinessError('ไม่มีสิทธิ์ดำเนินการ', 403)
   }
   return role
 }
@@ -247,10 +262,19 @@ export async function createRole(
   if (!code || code.length < 2) {
     throw new BusinessError('รหัส Role ต้องเป็นตัวอักษรภาษาอังกฤษ ตัวเลข หรือ _ อย่างน้อย 2 ตัว')
   }
+  // normalizeRoleCode('super admin') yields 'SUPER_ADMIN', which would collide
+  // with the code `hasPermission` treats as all-access.
+  if (RESERVED_ROLE_CODES.includes(code)) {
+    throw new BusinessError(`รหัส Role "${code}" สงวนไว้สำหรับระบบ`, 422)
+  }
 
   const color = input.color && ALLOWED_ROLE_COLORS.includes(input.color) ? input.color : 'blue'
-  const loginScope: RoleLoginScope =
-    actor.isSuperAdmin && input.loginScope === 'ADMIN' ? 'ADMIN' : (input.loginScope === 'ADMIN' ? 'ADMIN' : 'STAFF')
+  // ADMIN login scope lets a user sign in with e-mail only, bypassing the shop
+  // ref code, so it stays a Super Admin decision.
+  if (input.loginScope === 'ADMIN' && !actor.isSuperAdmin) {
+    throw new BusinessError('เฉพาะ Super Admin เท่านั้นที่กำหนด Role แบบ ADMIN login ได้', 403)
+  }
+  const loginScope: RoleLoginScope = input.loginScope === 'ADMIN' ? 'ADMIN' : 'STAFF'
   const permissionCodes = validatePermissionCodes(input.permissionCodes ?? [])
 
   // Only SUPER_ADMIN may create global roles (shopId = null) or roles for other shops.
@@ -348,7 +372,7 @@ export async function updateRole(
     throw new BusinessError('เฉพาะ Super Admin เท่านั้นที่แก้ไข System Role ได้', 403)
   }
   if (existing.shopId !== null && !isSuperAdmin(actor) && existing.shopId !== actor.shopId) {
-    throw new BusinessError('Forbidden', 403)
+    throw new BusinessError('ไม่มีสิทธิ์ดำเนินการ', 403)
   }
 
   const data: Prisma.RoleUpdateInput = {}
@@ -365,6 +389,9 @@ export async function updateRole(
     data.color = input.color
   }
   if (input.loginScope !== undefined && !existing.isSystem) {
+    if (input.loginScope === 'ADMIN' && !actor.isSuperAdmin) {
+      throw new BusinessError('เฉพาะ Super Admin เท่านั้นที่กำหนด Role แบบ ADMIN login ได้', 403)
+    }
     data.loginScope = input.loginScope === 'ADMIN' ? 'ADMIN' : 'STAFF'
   }
 
@@ -421,7 +448,7 @@ export async function updateRole(
     loginScope: updated.loginScope,
     shopId: updated.shopId,
     shopName: updated.shop?.name ?? null,
-    permissionCodes: updated.code === SYSTEM_ROLE_CODES.SUPER_ADMIN
+    permissionCodes: isSuperAdminRole(updated)
       ? [...ALL_PERMISSION_CODES]
       : updated.permissions.map(rp => rp.permission.code),
     userCount: updated._count.users,
@@ -438,7 +465,7 @@ export async function deleteRole(id: string, actor: LiveAccess) {
   if (!existing) throw new BusinessError('ไม่พบ Role', 404)
   if (existing.isSystem) throw new BusinessError('ไม่สามารถลบ System Role ได้', 422)
   if (!actor.isSuperAdmin && existing.shopId !== actor.shopId) {
-    throw new BusinessError('Forbidden', 403)
+    throw new BusinessError('ไม่มีสิทธิ์ดำเนินการ', 403)
   }
   if (existing._count.users > 0) {
     throw new BusinessError(`ไม่สามารถลบได้ เนื่องจากยังมีผู้ใช้งาน ${existing._count.users} คนใช้ Role นี้อยู่`, 409)
