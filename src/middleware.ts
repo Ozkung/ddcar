@@ -17,6 +17,10 @@ export default auth((req) => {
     pathname === '/terms' ||
     pathname === '/setup' ||
     pathname === '/offline' ||
+    // LIFF is the customer-facing LINE mini-app: its visitors are LINE users,
+    // not staff with a NextAuth session. Every LIFF server action authenticates
+    // on its own via a verified LINE ID token (see features/liff/line-verify.ts).
+    pathname.startsWith('/liff') ||
     pathname.startsWith('/api/auth') ||
     pathname.startsWith('/api/setup')
 
