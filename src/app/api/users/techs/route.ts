@@ -1,15 +1,20 @@
-import { auth } from '@/auth'
 import { prisma } from '@/lib/prisma'
 import { PERMISSIONS } from '@/features/rbac/permissions'
+import { requireApiPermission } from '@/features/rbac/rbac.service'
 
 export async function GET() {
   try {
-    const session = await auth()
-    if (!session) return Response.json({ error: 'Unauthorized' }, { status: 401 })
+    // Only callers who can actually put a job on a tech need the roster.
+    const authResult = await requireApiPermission([
+      PERMISSIONS.JOBS_CREATE,
+      PERMISSIONS.JOBS_EDIT_OWN,
+      PERMISSIONS.JOBS_EDIT_ANY,
+    ])
+    if (!authResult.ok) return authResult.response
 
     const techs = await prisma.user.findMany({
       where: {
-        shopId: session.user.shopId,
+        shopId: authResult.access.shopId,
         isActive: true,
         role: {
           permissions: {
@@ -28,6 +33,6 @@ export async function GET() {
     return Response.json(techs.map(t => ({ id: t.id, name: t.name, role: t.role.name, roleCode: t.role.code })))
   } catch (err) {
     console.error('[GET /api/users/techs]', err)
-    return Response.json({ error: 'Internal server error' }, { status: 500 })
+    return Response.json({ error: 'เกิดข้อผิดพลาดในระบบ' }, { status: 500 })
   }
 }

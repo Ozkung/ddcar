@@ -19,6 +19,7 @@ import {
 
 export interface LiveAccess {
   userId: string
+  sessionVersion: number
   shopId: string
   shopName: string
   name: string
@@ -44,6 +45,7 @@ export async function getLiveAccessByUserId(userId: string): Promise<LiveAccess 
       email: true,
       avatar: true,
       isActive: true,
+      sessionVersion: true,
       shop: { select: { name: true } },
       role: {
         select: {
@@ -78,6 +80,7 @@ export async function getLiveAccessByUserId(userId: string): Promise<LiveAccess 
 
   return {
     userId: user.id,
+    sessionVersion: user.sessionVersion,
     shopId: user.shopId,
     shopName: user.shop.name,
     name: user.name,
@@ -94,10 +97,22 @@ export async function getLiveAccessByUserId(userId: string): Promise<LiveAccess 
   }
 }
 
+/**
+ * Rejects a token minted before the user's credentials last changed, so a
+ * password change ends sessions that were already open.
+ */
+function matchesSessionVersion(access: LiveAccess | null, tokenVersion: unknown): access is LiveAccess {
+  if (!access) return false
+  // Tokens issued before this field existed carry undefined; treat them as
+  // version 0, which is what every pre-existing row is set to.
+  return access.sessionVersion === (typeof tokenVersion === 'number' ? tokenVersion : 0)
+}
+
 export async function getCurrentAccess(): Promise<LiveAccess | null> {
   const session = await auth()
   if (!session?.user?.id) return null
-  return getLiveAccessByUserId(session.user.id)
+  const access = await getLiveAccessByUserId(session.user.id)
+  return matchesSessionVersion(access, session.user.sessionVersion) ? access : null
 }
 
 export async function requirePagePermission(
@@ -107,7 +122,7 @@ export async function requirePagePermission(
   const session = await auth()
   if (!session?.user?.id) redirect('/login')
   const access = await getLiveAccessByUserId(session.user.id)
-  if (!access) redirect('/login')
+  if (!matchesSessionVersion(access, session.user.sessionVersion)) redirect('/login')
   const allowed = Array.isArray(permission)
     ? hasAnyPermission(access, permission)
     : hasPermission(access, permission as PermissionCode)
@@ -123,7 +138,7 @@ export async function requireApiPermission(
     return { ok: false, response: Response.json({ error: 'กรุณาเข้าสู่ระบบ' }, { status: 401 }) }
   }
   const access = await getLiveAccessByUserId(session.user.id)
-  if (!access) {
+  if (!matchesSessionVersion(access, session.user.sessionVersion)) {
     return { ok: false, response: Response.json({ error: 'กรุณาเข้าสู่ระบบ' }, { status: 401 }) }
   }
   if (permission !== undefined) {

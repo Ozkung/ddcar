@@ -1,8 +1,11 @@
 'use server'
 
+import { headers } from 'next/headers'
 import { prisma } from '@/lib/prisma'
-import { auth } from '@/auth'
 import { getRootShopId } from '@/lib/shopHierarchy'
+import { clientIp, rateLimit } from '@/lib/rate-limit'
+import { PERMISSIONS, hasAnyPermission } from '@/features/rbac/permissions'
+import { getCurrentAccess } from '@/features/rbac/rbac.service'
 import { BusinessError } from '@/features/shared/transactions'
 import { normalizeEmail, normalizePhone, normalizeVin } from '@/lib/normalize'
 import { createOrLinkMemberFromLiff, upsertVehicleForMember } from '@/features/crm/customer.service'
@@ -44,6 +47,14 @@ function toIsoDate(value: Date | null): string {
   return value ? value.toISOString().slice(0, 10) : ''
 }
 
+/** This action is reachable without any session, so bound how often it runs. */
+async function throttle(bucket: string, max: number, windowMs: number) {
+  const ip = clientIp(await headers())
+  if (!rateLimit(`${bucket}:${ip}`, max, windowMs).allowed) {
+    throw new BusinessError('ลองใหม่อีกครั้งภายหลัง', 429)
+  }
+}
+
 async function resolveShop(shopCode: string) {
   const code = shopCode?.trim()
   if (!code) throw new BusinessError('ไม่พบข้อมูลร้าน', 404)
@@ -82,6 +93,7 @@ export async function resumeLiffSession(input: { shopCode: string; idToken: stri
   | { ok: false; error: string; reason?: 'NOT_REGISTERED' }
 > {
   try {
+    await throttle('liff-resume', 60, 10 * 60 * 1000)
     const shop = await resolveShop(input.shopCode)
     const { lineUserId } = await verifyLineIdToken(input.idToken, shop.shopId)
 
@@ -115,6 +127,7 @@ export async function submitLiffRegistration(
   input: RegistrationInput,
 ): Promise<{ ok: true; session: LiffSession } | { ok: false; error: string }> {
   try {
+    await throttle('liff-register', 10, 60 * 60 * 1000)
     const firstName = input.firstName?.trim()
     const lastName = input.lastName?.trim()
     const email = normalizeEmail(input.email)
@@ -227,12 +240,24 @@ export async function listCustomerVehicles(token: string) {
 
 /* ─── Shop-side (staff, authenticated with NextAuth) ───────────────────────── */
 
+/** Staff-side lookups return customer PII, so they need a CRM permission. */
+const SHOP_SIDE_PERMISSIONS = [
+  PERMISSIONS.CRM_CUSTOMERS_MANAGE,
+  PERMISSIONS.CRM_VEHICLES_MANAGE,
+] as const
+
+async function requireShopAccess() {
+  const access = await getCurrentAccess()
+  if (!access || !hasAnyPermission(access, SHOP_SIDE_PERMISSIONS)) return null
+  return access
+}
+
 export async function searchShopRegistrations(phone: string) {
-  const session = await auth()
-  if (!session?.user?.shopId || phone.trim().length < 4) return []
+  const access = await requireShopAccess()
+  if (!access || phone.trim().length < 4) return []
   const phoneNorm = normalizePhone(phone) ?? phone.replace(/[\s-]/g, '')
   return prisma.liffRegistration.findMany({
-    where: { shopId: session.user.shopId, deletedAt: null, OR: [{ phone: { contains: phoneNorm } }, { phone: { contains: phone.replace(/[\s-]/g, '') } }] },
+    where: { shopId: access.shopId, deletedAt: null, OR: [{ phone: { contains: phoneNorm } }, { phone: { contains: phone.replace(/[\s-]/g, '') } }] },
     select: { id: true, customerName: true, phone: true },
     orderBy: { createdAt: 'desc' }, take: 20,
   })
@@ -240,10 +265,10 @@ export async function searchShopRegistrations(phone: string) {
 
 export async function addShopVehicle(registrationId: string, input: VehicleInput) {
   try {
-    const session = await auth()
-    if (!session?.user?.shopId) return { ok: false as const, error: 'กรุณาเข้าสู่ระบบ' }
+    const access = await requireShopAccess()
+    if (!access) return { ok: false as const, error: 'ไม่มีสิทธิ์ดำเนินการ' }
     const registration = await prisma.liffRegistration.findFirst({
-      where: { id: registrationId, shopId: session.user.shopId, deletedAt: null },
+      where: { id: registrationId, shopId: access.shopId, deletedAt: null },
       select: { id: true, memberId: true, shopId: true },
     })
     const data = vehicleData(input)

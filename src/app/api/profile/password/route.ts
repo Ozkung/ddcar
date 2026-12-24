@@ -1,11 +1,20 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { auth } from '@/auth'
 import { prisma } from '@/lib/prisma'
+import { requireApiPermission } from '@/features/rbac/rbac.service'
+import { rateLimit, resetRateLimit } from '@/lib/rate-limit'
 import bcrypt from 'bcryptjs'
 
 export async function POST(req: NextRequest) {
-  const session = await auth()
-  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const authResult = await requireApiPermission()
+  if (!authResult.ok) return authResult.response
+  const userId = authResult.access.userId
+
+  // Bounds guessing the current password from a hijacked session.
+  const throttleKey = `password:${userId}`
+  const limit = rateLimit(throttleKey, 10, 15 * 60 * 1000)
+  if (!limit.allowed) {
+    return NextResponse.json({ error: 'ลองใหม่อีกครั้งภายหลัง' }, { status: 429, headers: { 'Retry-After': String(limit.retryAfter) } })
+  }
 
   const { currentPassword, newPassword } = await req.json()
 
@@ -17,20 +26,23 @@ export async function POST(req: NextRequest) {
   }
 
   const user = await prisma.user.findUnique({
-    where: { id: session.user.id },
+    where: { id: userId },
     select: { password: true },
   })
-  if (!user) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+  if (!user) return NextResponse.json({ error: 'ไม่พบข้อมูล' }, { status: 404 })
 
   const valid = await bcrypt.compare(currentPassword, user.password)
   if (!valid) {
     return NextResponse.json({ error: 'รหัสผ่านเดิมไม่ถูกต้อง' }, { status: 400 })
   }
 
+  resetRateLimit(throttleKey)
   const hashedPassword = await bcrypt.hash(newPassword, 12)
   await prisma.user.update({
-    where: { id: session.user.id },
-    data: { password: hashedPassword },
+    where: { id: userId },
+    // Bumping the version invalidates every token already issued for this user,
+    // including the one making this request.
+    data: { password: hashedPassword, sessionVersion: { increment: 1 } },
   })
 
   return NextResponse.json({ success: true })

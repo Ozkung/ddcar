@@ -7,6 +7,10 @@ import {
   isForgedSuperAdminRole,
   isSuperAdminRole,
 } from '@/features/rbac/permissions'
+import { rateLimit, resetRateLimit } from '@/lib/rate-limit'
+
+const LOGIN_MAX_ATTEMPTS = 8
+const LOGIN_WINDOW_MS = 15 * 60 * 1000
 
 const roleInclude = {
   include: {
@@ -20,6 +24,7 @@ type AuthorizedUser = {
   id: string
   name: string
   email: string
+  sessionVersion: number
   roleId: string
   roleCode: string
   roleName: string
@@ -34,6 +39,7 @@ type CandidateUser = {
   name: string
   email: string
   password: string
+  sessionVersion: number
   shopId: string
   role: {
     id: string
@@ -61,6 +67,7 @@ function toAuthorizedUser(user: CandidateUser, shopName: string): AuthorizedUser
     id: user.id,
     name: user.name,
     email: user.email,
+    sessionVersion: user.sessionVersion,
     roleId: user.role.id,
     roleCode: user.role.code,
     roleName: user.role.name,
@@ -89,6 +96,11 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
 
         const normalizedEmail = email.trim().toLowerCase()
 
+        // Throttle per identity. authorize() has no request headers, so this
+        // cannot key on IP; it still bounds brute force against one account.
+        const throttleKey = `login:${refCode?.trim().toUpperCase() ?? ''}:${normalizedEmail}`
+        if (!rateLimit(throttleKey, LOGIN_MAX_ATTEMPTS, LOGIN_WINDOW_MS).allowed) return null
+
         if (!refCode || refCode.trim() === '') {
           // Admin path: e-mail only, role must allow ADMIN login scope.
           //
@@ -108,6 +120,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
 
           for (const user of candidates) {
             if (await bcrypt.compare(password, user.password)) {
+              resetRateLimit(throttleKey)
               return toAuthorizedUser(user, user.shop?.name ?? '')
             }
           }
@@ -127,6 +140,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         if (user.role.loginScope !== 'STAFF') return null
         const valid = await bcrypt.compare(password, user.password)
         if (!valid) return null
+        resetRateLimit(throttleKey)
         return toAuthorizedUser(user, shop.name)
       },
     }),
@@ -134,7 +148,8 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
   callbacks: {
     jwt({ token, user, trigger, session }) {
       if (user) {
-        token.id          = user.id!
+        token.id             = user.id!
+        token.sessionVersion = user.sessionVersion
         token.roleId      = user.roleId
         token.roleCode    = user.roleCode
         token.roleName    = user.roleName
@@ -151,6 +166,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
     },
     session({ session, token }) {
       session.user.id          = token.id as string
+      session.user.sessionVersion = token.sessionVersion as number
       session.user.roleId      = token.roleId as string
       session.user.roleCode    = token.roleCode as string
       session.user.roleName    = token.roleName as string

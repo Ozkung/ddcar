@@ -3,7 +3,8 @@ import { writeFile, mkdir } from 'fs/promises'
 import path from 'path'
 import { randomUUID } from 'crypto'
 import { prisma } from '@/lib/prisma'
-import { auth } from '@/auth'
+import { hasPermission, PERMISSIONS } from '@/features/rbac/permissions'
+import { requireApiPermission } from '@/features/rbac/rbac.service'
 
 const UPLOADS_DIR  = process.env.UPLOADS_DIR  || '/uploads'
 const MAX_FILES    = 10
@@ -21,12 +22,24 @@ export async function POST(
 ) {
   const { id } = await params
   try {
-    const session = await auth()
-    if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    // Attaching photos edits the job, so it takes the same permissions as
+    // PATCH /api/jobs/[id] rather than any logged-in session.
+    const authResult = await requireApiPermission([PERMISSIONS.JOBS_EDIT_ANY, PERMISSIONS.JOBS_EDIT_OWN])
+    if (!authResult.ok) return authResult.response
+    const access = authResult.access
 
-    const job = await prisma.job.findFirst({ where: { id, shopId: session.user.shopId } })
+    const job = await prisma.job.findFirst({
+      where: { id, shopId: access.shopId },
+      select: { id: true, createdBy: true },
+    })
     if (!job) {
       return NextResponse.json({ error: 'Job not found' }, { status: 404 })
+    }
+
+    const canEditAny = hasPermission(access, PERMISSIONS.JOBS_EDIT_ANY)
+    const canEditOwn = hasPermission(access, PERMISSIONS.JOBS_EDIT_OWN)
+    if (!canEditAny && !(canEditOwn && job.createdBy === access.userId)) {
+      return NextResponse.json({ error: 'ไม่มีสิทธิ์ดำเนินการ' }, { status: 403 })
     }
 
     const formData = await request.formData()
@@ -73,6 +86,6 @@ export async function POST(
     return NextResponse.json({ uploaded: records.length }, { status: 201 })
   } catch (err) {
     console.error('[POST /api/jobs/[id]/images]', err)
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
+    return NextResponse.json({ error: 'เกิดข้อผิดพลาดในระบบ' }, { status: 500 })
   }
 }

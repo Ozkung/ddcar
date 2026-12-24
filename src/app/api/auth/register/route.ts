@@ -4,9 +4,15 @@ import bcrypt from 'bcryptjs'
 import { generateRefCode } from '@/lib/refCode'
 import { getSystemRoleId } from '@/features/rbac/rbac.service'
 import { SYSTEM_ROLE_CODES } from '@/features/rbac/permissions'
+import { clientIp, rateLimit } from '@/lib/rate-limit'
 
 export async function POST(req: Request) {
   try {
+    const limit = rateLimit(`register:${clientIp(req.headers)}`, 5, 60 * 60 * 1000)
+    if (!limit.allowed) {
+      return NextResponse.json({ error: 'ลองใหม่อีกครั้งภายหลัง' }, { status: 429, headers: { 'Retry-After': String(limit.retryAfter) } })
+    }
+
     const { firstName, lastName, shopName, email, password, phone, birthDate } = await req.json()
 
     if (!firstName || !lastName || !shopName || !email || !password || !phone || !birthDate) {

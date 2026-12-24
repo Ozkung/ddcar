@@ -53,11 +53,11 @@ export async function PATCH(
     })
     if (!target) return Response.json({ error: 'ไม่พบผู้ใช้' }, { status: 404 })
     if (target.role.code === SYSTEM_ROLE_CODES.SUPER_ADMIN && !actor.isSuperAdmin) {
-      return Response.json({ error: 'Forbidden' }, { status: 403 })
+      return Response.json({ error: 'ไม่มีสิทธิ์ดำเนินการ' }, { status: 403 })
     }
 
     const body = await req.json().catch(() => null)
-    if (!body) return Response.json({ error: 'Invalid request body' }, { status: 400 })
+    if (!body) return Response.json({ error: 'ข้อมูลคำขอไม่ถูกต้อง' }, { status: 400 })
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const data: Record<string, any> = {}
@@ -82,6 +82,8 @@ export async function PATCH(
         return Response.json({ error: 'Password ต้องมีอย่างน้อย 8 ตัวอักษร' }, { status: 422 })
       }
       data.password = await bcrypt.hash(String(body.password), 12)
+      // An admin-driven reset must also end that user's open sessions.
+      data.sessionVersion = { increment: 1 }
     }
 
     if (Object.keys(data).length === 0) {
@@ -131,10 +133,13 @@ export async function DELETE(
     })
     if (!target) return Response.json({ error: 'ไม่พบผู้ใช้' }, { status: 404 })
     if (target.role.code === SYSTEM_ROLE_CODES.SUPER_ADMIN && !actor.isSuperAdmin) {
-      return Response.json({ error: 'Forbidden' }, { status: 403 })
+      return Response.json({ error: 'ไม่มีสิทธิ์ดำเนินการ' }, { status: 403 })
     }
 
-    await prisma.user.delete({ where: { id } })
+    await prisma.user.update({
+      where: { id },
+      data: { isActive: false, sessionVersion: { increment: 1 } },
+    })
     return Response.json({ ok: true })
   } catch (error) {
     return businessResponse(error)

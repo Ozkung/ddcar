@@ -17,7 +17,7 @@ jest.mock('next/navigation', () => ({ redirect: jest.fn() }))
 jest.mock('@/auth', () => ({ auth: jest.fn() }))
 
 const shopAdmin: LiveAccess = {
-  userId: 'u1', shopId: 'shop_1', shopName: 'สาขาหลัก', name: 'เจ้าของร้าน', email: 'a@b.com',
+  userId: 'u1', sessionVersion: 0, shopId: 'shop_1', shopName: 'สาขาหลัก', name: 'เจ้าของร้าน', email: 'a@b.com',
   avatar: null, roleId: 'role_shop_admin', roleCode: SYSTEM_ROLE_CODES.SHOP_ADMIN, roleName: 'Shop Admin',
   roleColor: 'orange', roleIsSystem: true, roleLoginScope: 'ADMIN',
   permissions: ALL_PERMISSION_CODES.filter(c => c !== PERMISSIONS.JOBS_ASSIGNABLE),

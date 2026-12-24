@@ -20,29 +20,33 @@ export async function PATCH(
       where: { id },
       include: { items: { include: { stockItem: true } } },
     })
-    if (!transfer) return Response.json({ error: 'Not found' }, { status: 404 })
+    if (!transfer) return Response.json({ error: 'ไม่พบข้อมูล' }, { status: 404 })
 
     if (transfer.fromShopId !== shopId && transfer.toShopId !== shopId) {
-      return Response.json({ error: 'Not found' }, { status: 404 })
+      return Response.json({ error: 'ไม่พบข้อมูล' }, { status: 404 })
     }
 
     const body = await req.json().catch(() => null)
-    if (!body) return Response.json({ error: 'Invalid request body' }, { status: 400 })
+    if (!body) return Response.json({ error: 'ข้อมูลคำขอไม่ถูกต้อง' }, { status: 400 })
     const { status } = body
 
     const canManageStock = hasPermission(access, PERMISSIONS.STOCK_MANAGE)
     if (status === 'IN_TRANSIT' || status === 'REJECTED') {
       if (transfer.toShopId !== shopId || !canManageStock) {
-        return Response.json({ error: 'Forbidden' }, { status: 403 })
+        return Response.json({ error: 'ไม่มีสิทธิ์ดำเนินการ' }, { status: 403 })
       }
       if (status === 'IN_TRANSIT') await approveStockTransfer(id, userId)
       else await rejectStockTransfer(id)
     } else if (status === 'DELIVERED') {
-      if (transfer.toShopId !== shopId) return Response.json({ error: 'Forbidden' }, { status: 403 })
+      // Confirming receipt moves real inventory on both sides, so it needs the
+      // same stock.manage the other transitions require.
+      if (transfer.toShopId !== shopId || !canManageStock) {
+        return Response.json({ error: 'ไม่มีสิทธิ์ดำเนินการ' }, { status: 403 })
+      }
       await finishStockTransfer(id, 'DELIVERED', userId)
     } else if (status === 'CANCELLED') {
       if (!canManageStock || (transfer.fromShopId !== shopId && !isSuperAdmin)) {
-        return Response.json({ error: 'Forbidden' }, { status: 403 })
+        return Response.json({ error: 'ไม่มีสิทธิ์ดำเนินการ' }, { status: 403 })
       }
       await finishStockTransfer(id, 'CANCELLED', userId)
     } else {

@@ -124,6 +124,8 @@ model User {
   id           String    @id @default(cuid())
   email        String
   password     String
+  // Bumped on every credential change; a JWT carrying an older value is refused.
+  sessionVersion Int     @default(0)
   name         String
   roleId       String
   role         Role      @relation(fields: [roleId], references: [id])

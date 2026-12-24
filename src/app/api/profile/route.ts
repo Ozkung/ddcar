@@ -1,29 +1,32 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { auth } from '@/auth'
 import { prisma } from '@/lib/prisma'
+import { requireApiPermission } from '@/features/rbac/rbac.service'
 import type { Gender } from '@prisma/client'
 
 const GENDERS: Gender[] = ['MALE', 'FEMALE', 'OTHER']
 
 export async function GET() {
-  const session = await auth()
-  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  // No permission argument: this only ever touches the caller's own row. Going
+  // through requireApiPermission still resolves access live, so a deactivated
+  // user cannot keep working off an 8-hour-old token.
+  const authResult = await requireApiPermission()
+  if (!authResult.ok) return authResult.response
 
   const user = await prisma.user.findUnique({
-    where: { id: session.user.id },
+    where: { id: authResult.access.userId },
     select: {
       id: true, name: true, email: true, phone: true,
       birthDate: true, gender: true, avatar: true,
     },
   })
-  if (!user) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+  if (!user) return NextResponse.json({ error: 'ไม่พบข้อมูล' }, { status: 404 })
 
   return NextResponse.json(user)
 }
 
 export async function PATCH(req: NextRequest) {
-  const session = await auth()
-  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const authResult = await requireApiPermission()
+  if (!authResult.ok) return authResult.response
 
   const body = await req.json()
   const { name, phone, birthDate, gender } = body
@@ -44,7 +47,7 @@ export async function PATCH(req: NextRequest) {
   }
 
   const user = await prisma.user.update({
-    where: { id: session.user.id },
+    where: { id: authResult.access.userId },
     data: {
       name: name.trim(),
       phone: phone.trim(),

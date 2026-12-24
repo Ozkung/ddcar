@@ -1,16 +1,26 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { auth } from '@/auth'
+import { PERMISSIONS } from '@/features/rbac/permissions'
+import { requireApiPermission } from '@/features/rbac/rbac.service'
+
+// A shop's whole job history is built in memory before it is sent, so cap it.
+const MAX_ROWS = 20000
 
 function csvEscape(v: unknown): string {
-  return `"${String(v ?? '').replace(/"/g, '""')}"`
+  let s = String(v ?? '')
+  // Customer names and notes are free text: a leading =, +, - or @ makes Excel
+  // and Sheets evaluate the cell as a formula when the file is opened.
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`
+  return `"${s.replace(/"/g, '""')}"`
 }
 
 export async function GET(request: NextRequest) {
   try {
-    const session = await auth()
-    if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    const { shopId } = session.user
+    // The export carries customer names and phone numbers for the whole shop,
+    // so it needs the same permission as reading the job list.
+    const authResult = await requireApiPermission(PERMISSIONS.JOBS_VIEW)
+    if (!authResult.ok) return authResult.response
+    const { shopId } = authResult.access
 
     const { searchParams } = new URL(request.url)
     const search   = searchParams.get('search')   || ''
@@ -36,6 +46,7 @@ export async function GET(request: NextRequest) {
     const jobs = await prisma.job.findMany({
       where,
       orderBy: { createdAt: 'desc' },
+      take: MAX_ROWS,
     })
 
     const HEADERS = [
@@ -54,6 +65,7 @@ export async function GET(request: NextRequest) {
 
     const csv = '﻿' + [HEADERS.join(','), ...rows].join('\r\n') // BOM for Excel Thai
     const dateStamp = new Date().toISOString().slice(0, 10).replace(/-/g, '')
+    const truncated = jobs.length === MAX_ROWS
 
     return new NextResponse(csv, {
       status: 200,
@@ -61,10 +73,11 @@ export async function GET(request: NextRequest) {
         'Content-Type': 'text/csv; charset=utf-8',
         'Content-Disposition': `attachment; filename="jobs-${dateStamp}.csv"`,
         'Cache-Control': 'no-store',
+        ...(truncated ? { 'X-Export-Truncated': String(MAX_ROWS) } : {}),
       },
     })
   } catch (err) {
     console.error('[GET /api/jobs/export]', err)
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
+    return NextResponse.json({ error: 'เกิดข้อผิดพลาดในระบบ' }, { status: 500 })
   }
 }
