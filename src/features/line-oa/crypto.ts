@@ -3,9 +3,11 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'crypt
 const PREFIX = 'v1:'
 
 function getEncryptionKey(): Buffer {
-  const secret = process.env.LINE_OA_ENCRYPTION_KEY || process.env.AUTH_SECRET
+  // Deliberately NOT falling back to AUTH_SECRET: rotating the auth secret must
+  // never make already-stored LINE credentials undecryptable.
+  const secret = process.env.LINE_OA_ENCRYPTION_KEY
   if (!secret) {
-    throw new Error('Missing LINE_OA_ENCRYPTION_KEY or AUTH_SECRET for encrypting LINE OA credentials')
+    throw new Error('Missing LINE_OA_ENCRYPTION_KEY for encrypting LINE OA credentials')
   }
   return createHash('sha256').update(secret).digest()
 }

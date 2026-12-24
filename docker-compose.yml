@@ -26,6 +26,7 @@ services:
       NODE_ENV: production
       UPLOADS_DIR: /uploads
       AUTH_SECRET: ${AUTH_SECRET}
+      LINE_OA_ENCRYPTION_KEY: ${LINE_OA_ENCRYPTION_KEY}
       AUTH_TRUST_HOST: "true"
     volumes:
       - uploads_data:/uploads
