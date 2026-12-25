@@ -24,3 +24,6 @@ public/fallback-*.js.map
 # Test + tooling output
 coverage/
 opencodesession.txt
+
+# next-pwa (newer naming)
+public/swe-worker-*.js
