@@ -131,7 +131,9 @@ export async function PATCH(
       delete body.parts
     }
     const rootShopId = await getRootShopId(shopId)
-    const updated = await updateJob(id, body, shopId, userId, rootShopId)
+    const updated = await updateJob(id, body, shopId, userId, rootShopId, {
+      canEditClosed: hasPermission(access, PERMISSIONS.JOBS_EDIT_CLOSED),
+    })
     return moneyResponse(updated)
   } catch (error) {
     return businessResponse(error)

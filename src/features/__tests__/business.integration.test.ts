@@ -42,6 +42,8 @@ integration('job, stock and loyalty transactions (PostgreSQL)', () => {
     const { shopId, staffId, destinationId, memberId, otherId, thirdId, rewardId, vehicleId, date } = fixture
     const memberIds = [memberId, otherId, thirdId]
     await prisma.pointTransaction.deleteMany({ where: { memberId: { in: memberIds } } })
+    // Reverts leave a STATUS_CHANGE audit row that references the shop, job and member.
+    await prisma.crmActivity.deleteMany({ where: { rootShopId: shopId } })
     await prisma.rewardRedemption.deleteMany({ where: { memberId: { in: memberIds } } })
     await prisma.job.deleteMany({ where: { shopId } })
     await prisma.vehicle.delete({ where: { id: vehicleId } })
@@ -115,6 +117,79 @@ integration('job, stock and loyalty transactions (PostgreSQL)', () => {
       await prisma.job.deleteMany({ where: { vehicleId: placeholder.id } })
       await prisma.vehicle.delete({ where: { id: placeholder.id } })
     }
+  })
+
+  it('lets a closed job take text-only corrections with the right permission', async () => {
+    const job = await jobs.createJob(input(), fixture.shopId, fixture.staffId, fixture.shopId)
+    await jobs.updateJob(job.id, { status: status.delivered }, fixture.shopId, fixture.staffId, fixture.shopId)
+    const edit = { customerName: 'Corrected name', licensePlate: 'กข 1234' }
+
+    await expect(jobs.updateJob(job.id, edit, fixture.shopId, fixture.staffId, fixture.shopId))
+      .rejects.toThrow('ปิดแล้ว')
+    const fixed = await jobs.updateJob(job.id, edit, fixture.shopId, fixture.staffId, fixture.shopId, { canEditClosed: true })
+    expect(fixed.customerName).toBe('Corrected name')
+    expect(fixed.licensePlate).toBe('กข 1234')
+    expect(fixed.status).toBe(status.delivered)
+
+    // The permission does not reopen anything financial or operational.
+    for (const forbidden of [{ totalPrice: 5 }, { status: status.completed }, { parts: [] }, { date: '2030-01-02' }]) {
+      await expect(jobs.updateJob(job.id, forbidden, fixture.shopId, fixture.staffId, fixture.shopId, { canEditClosed: true }))
+        .rejects.toThrow('แก้ไม่ได้')
+    }
+
+    // Stock stays deducted and points were awarded exactly once.
+    const item = await prisma.stockItem.findUniqueOrThrow({ where: { id: fixture.itemId } })
+    expect([item.quantity, item.reserved]).toEqual([3, 0])
+    expect(await prisma.pointTransaction.count({ where: { jobId: job.id, type: 'EARN' } })).toBe(1)
+  })
+
+  it('reverting a delivery restores stock, takes points back, and re-delivery awards again', async () => {
+    const job = await jobs.createJob(input(), fixture.shopId, fixture.staffId, fixture.shopId)
+    await jobs.updateJob(job.id, { status: status.delivered }, fixture.shopId, fixture.staffId, fixture.shopId)
+    expect((await prisma.member.findUniqueOrThrow({ where: { id: fixture.memberId } })).pointsBalance).toBe(110)
+
+    await expect(jobs.revertJobStatus(job.id, { toStatus: status.completed, reason: '' }, fixture.shopId, fixture.staffId, fixture.shopId))
+      .rejects.toThrow('เหตุผล')
+    await expect(jobs.revertJobStatus(job.id, { toStatus: status.transferred, reason: 'x' }, fixture.shopId, fixture.staffId, fixture.shopId))
+      .rejects.toThrow('ปลายทาง')
+
+    const reverted = await jobs.revertJobStatus(job.id, { toStatus: status.completed, reason: 'กดผิดใบ' }, fixture.shopId, fixture.staffId, fixture.shopId)
+    expect(reverted.status).toBe(status.completed)
+    expect(reverted.stockStatus).toBe('reserved')
+    let item = await prisma.stockItem.findUniqueOrThrow({ where: { id: fixture.itemId } })
+    expect([item.quantity, item.reserved]).toEqual([5, 2])
+    expect((await prisma.member.findUniqueOrThrow({ where: { id: fixture.memberId } })).pointsBalance).toBe(100)
+    // The original EARN is kept; the reversal sits beside it.
+    expect(await prisma.pointTransaction.count({ where: { jobId: job.id, type: 'EARN' } })).toBe(1)
+    expect(await prisma.pointTransaction.count({ where: { jobId: job.id, type: 'ADJUST' } })).toBe(1)
+    expect(await prisma.crmActivity.count({ where: { jobId: job.id, type: 'STATUS_CHANGE' } })).toBe(1)
+
+    // Delivering again must award again, exactly once more.
+    await jobs.updateJob(job.id, { status: status.delivered }, fixture.shopId, fixture.staffId, fixture.shopId)
+    item = await prisma.stockItem.findUniqueOrThrow({ where: { id: fixture.itemId } })
+    expect([item.quantity, item.reserved]).toEqual([3, 0])
+    expect((await prisma.member.findUniqueOrThrow({ where: { id: fixture.memberId } })).pointsBalance).toBe(110)
+    const net = await prisma.pointTransaction.aggregate({ _sum: { points: true }, where: { jobId: job.id } })
+    expect(net._sum.points).toBe(10)
+    // The one-EARN-per-job index holds: the re-award is a job-linked ADJUST.
+    expect(await prisma.pointTransaction.count({ where: { jobId: job.id, type: 'EARN' } })).toBe(1)
+    expect(await prisma.pointTransaction.count({ where: { jobId: job.id, type: 'ADJUST' } })).toBe(2)
+  })
+
+  it('reverting a cancellation re-reserves the parts for an open state', async () => {
+    const job = await jobs.createJob({ ...input(), status: status.inProgress }, fixture.shopId, fixture.staffId, fixture.shopId)
+    await jobs.updateJob(job.id, { status: status.cancelled }, fixture.shopId, fixture.staffId, fixture.shopId)
+    let item = await prisma.stockItem.findUniqueOrThrow({ where: { id: fixture.itemId } })
+    expect([item.quantity, item.reserved]).toEqual([5, 0])
+
+    const reverted = await jobs.revertJobStatus(job.id, { toStatus: status.inProgress, reason: 'ลูกค้าเปลี่ยนใจ' }, fixture.shopId, fixture.staffId, fixture.shopId)
+    expect(reverted.status).toBe(status.inProgress)
+    item = await prisma.stockItem.findUniqueOrThrow({ where: { id: fixture.itemId } })
+    expect([item.quantity, item.reserved]).toEqual([5, 2])
+
+    // An open job cannot be "reverted": that is what PATCH is for.
+    await expect(jobs.revertJobStatus(job.id, { toStatus: status.approved, reason: 'x' }, fixture.shopId, fixture.staffId, fixture.shopId))
+      .rejects.toThrow('เฉพาะใบงานที่ส่งมอบหรือยกเลิก')
   })
 
   it('releases source reservations when a transferred job is accepted', async () => {

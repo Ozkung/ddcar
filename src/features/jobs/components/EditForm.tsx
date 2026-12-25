@@ -28,9 +28,14 @@ interface PartRow { stockItemId: string; quantity: number; stockItem?: { name: s
 interface EditFormProps {
   isDestinationShop?: boolean
   fromShopName?: string
+  /** Job is delivered or cancelled: only descriptive text may change. */
+  isClosed?: boolean
 }
 
-export default function EditForm({ isDestinationShop = false, fromShopName = '' }: EditFormProps) {
+/** Mirrors CLOSED_JOB_EDITABLE_FIELDS; the service enforces it, this keeps the payload honest. */
+const CLOSED_EDITABLE = new Set(['customerName', 'phone', 'licensePlate', 'odometer', 'symptoms', 'notes', 'cause'])
+
+export default function EditForm({ isDestinationShop = false, fromShopName = '', isClosed = false }: EditFormProps) {
   const { id } = useParams<{ id: string }>()
   const router = useRouter()
   const [form] = Form.useForm()
@@ -103,9 +108,14 @@ export default function EditForm({ isDestinationShop = false, fromShopName = '' 
           if (key !== 'status') delete payload[key]
         }
       }
+      if (isClosed) {
+        for (const key of Object.keys(payload)) {
+          if (!CLOSED_EDITABLE.has(key)) delete payload[key]
+        }
+      }
 
       // Only send parts if still editable
-      if (stockStatus === 'none') {
+      if (stockStatus === 'none' && !isClosed) {
         payload.parts = validParts.map(p => ({ stockItemId: p.stockItemId, quantity: p.quantity }))
       }
 
@@ -133,7 +143,7 @@ export default function EditForm({ isDestinationShop = false, fromShopName = '' 
     )
   }
 
-  const partsLocked = stockStatus !== 'none'
+  const partsLocked = isClosed || (stockStatus !== 'none')
 
   return (
     <div style={{ maxWidth: 720, margin: '32px auto', padding: '0 16px' }}>
@@ -153,13 +163,22 @@ export default function EditForm({ isDestinationShop = false, fromShopName = '' 
         </Text>
 
         <Form form={form} layout="vertical" onFinish={onFinish} requiredMark={false}>
+        {isClosed && (
+          <Alert
+            type="warning"
+            showIcon
+            style={{ marginBottom: 16 }}
+            message="ใบงานนี้ปิดแล้ว"
+            description="แก้ได้เฉพาะชื่อลูกค้า เบอร์โทร ทะเบียน เลขไมล์ อาการ หมายเหตุ และสาเหตุ — ราคา อะไหล่ สถานะ วันที่ และช่างถูกล็อกไว้ เพราะสต็อกและแต้มถูกตัดไปแล้ว"
+          />
+        )}
           <Divider orientation="left" style={{ fontWeight: 600 }}>ข้อมูลเบื้องต้น</Divider>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
             <Form.Item name="date" label="วันที่รับรถ" rules={[{ required: true }]}>
-              <DatePicker style={{ width: '100%' }} format="YYYY-MM-DD" disabled={isDestinationShop} />
+              <DatePicker style={{ width: '100%' }} format="YYYY-MM-DD" disabled={isDestinationShop || isClosed} />
             </Form.Item>
             <Form.Item name="time" label="เวลา" rules={[{ required: true }]}>
-              <TimePicker style={{ width: '100%' }} format="HH:mm" disabled={isDestinationShop} />
+              <TimePicker style={{ width: '100%' }} format="HH:mm" disabled={isDestinationShop || isClosed} />
             </Form.Item>
           </div>
           <Form.Item name="assignedTo" label="ช่างที่รับงาน">
@@ -167,7 +186,7 @@ export default function EditForm({ isDestinationShop = false, fromShopName = '' 
               allowClear
               placeholder="เลือกช่าง"
               options={techs.map(t => ({ label: t.name, value: t.id }))}
-              disabled={isDestinationShop}
+              disabled={isDestinationShop || isClosed}
             />
           </Form.Item>
 
@@ -201,10 +220,10 @@ export default function EditForm({ isDestinationShop = false, fromShopName = '' 
           </Form.Item>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
             <Form.Item name="totalPrice" label="สรุปราคาสุทธิ (บาท)" rules={[{ required: true }]}>
-              <InputNumber style={{ width: '100%' }} min={0} disabled={isDestinationShop} />
+              <InputNumber style={{ width: '100%' }} min={0} disabled={isDestinationShop || isClosed} />
             </Form.Item>
             <Form.Item name="status" label="สถานะ" rules={[{ required: true }]}>
-              <Select options={STATUSES.filter(s => !currentStatus || canTransition(currentStatus, s)).map(s => ({ label: s, value: s }))} />
+              <Select disabled={isClosed} options={STATUSES.filter(s => !currentStatus || canTransition(currentStatus, s)).map(s => ({ label: s, value: s }))} />
             </Form.Item>
           </div>
 

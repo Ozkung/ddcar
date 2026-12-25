@@ -2,8 +2,8 @@ import { Prisma } from '@prisma/client'
 import { nextJobNumber } from './job-number'
 import { BusinessError, runTransaction, type Transaction } from '@/features/shared/transactions'
 import { applyJobStock, validateParts } from '@/features/stock/job-stock.service'
-import { earnJobPoints } from '@/features/members/points.service'
-import { canTransition, isJobStatus, JOB_STATUS, stockActionFor } from './job-status'
+import { earnJobPoints, reverseJobPoints } from '@/features/members/points.service'
+import { canRevert, canTransition, closedJobViolations, isClosedStatus, isJobStatus, JOB_STATUS, stockActionFor } from './job-status'
 import { assertVehicleReadyForJob, upsertVehicleForMember } from '@/features/crm/customer.service'
 import { normalizePhone, normalizePlate } from '@/lib/normalize'
 
@@ -127,7 +127,12 @@ export function createJob(input: JobFields, shopId: string, userId: string, root
   })
 }
 
-export function updateJob(id: string, input: JobFields, shopId: string, userId: string, rootShopId: string) {
+export type UpdateJobOptions = {
+  /** Caller holds jobs.edit_closed: text-only corrections on a closed job are allowed. */
+  canEditClosed?: boolean
+}
+
+export function updateJob(id: string, input: JobFields, shopId: string, userId: string, rootShopId: string, options: UpdateJobOptions = {}) {
   validateFields(input)
   const parts = input.parts === undefined ? null : validateParts(input.parts)
   return runTransaction(async tx => {
@@ -137,7 +142,28 @@ export function updateJob(id: string, input: JobFields, shopId: string, userId: 
     })
     if (!job) throw new BusinessError('ไม่พบงาน', 404)
     if (job.shopId === shopId && job.transfer?.status === 'ACCEPTED') throw new BusinessError('งานถูกโอนไปแล้ว ไม่สามารถแก้ไขได้', 422)
-    if (job.status === JOB_STATUS.delivered || job.status === JOB_STATUS.cancelled) throw new BusinessError('ไม่สามารถแก้ไขงานที่ปิดแล้ว')
+    if (isClosedStatus(job.status)) {
+      if (!options.canEditClosed) throw new BusinessError('ไม่สามารถแก้ไขงานที่ปิดแล้ว')
+      const violations = closedJobViolations(input as Record<string, unknown>)
+      if (violations.length) {
+        throw new BusinessError(`ใบงานที่ปิดแล้วแก้ได้เฉพาะข้อมูลข้อความ (แก้ไม่ได้: ${violations.join(', ')})`, 422)
+      }
+      // A correction, not a lifecycle change: return here so none of the stock,
+      // points, vehicle or transition logic below can run against a settled job.
+      return tx.job.update({
+        where: { id },
+        data: {
+          ...(input.customerName !== undefined && { customerName: input.customerName }),
+          ...(input.phone !== undefined && { phone: input.phone }),
+          ...(input.licensePlate !== undefined && { licensePlate: input.licensePlate }),
+          ...(input.odometer !== undefined && { odometer: input.odometer }),
+          ...(input.symptoms !== undefined && { symptoms: input.symptoms }),
+          ...(input.notes !== undefined && { notes: input.notes || null }),
+          ...(input.cause !== undefined && { cause: input.cause }),
+        },
+        include: { jobParts: { include: { stockItem: { select: { id: true, name: true, unit: true } } } } },
+      })
+    }
     if (input.status && (!canTransition(job.status, input.status) || (input.status === JOB_STATUS.transferred && job.status !== JOB_STATUS.transferred))) {
       throw new BusinessError('เปลี่ยนสถานะงานไม่ถูกต้อง')
     }
@@ -215,4 +241,62 @@ export function updateJob(id: string, input: JobFields, shopId: string, userId: 
   })
 }
 
+/**
+ * Sends a delivered or cancelled job back to an open state, undoing what closing
+ * it did: a delivery's stock deduction is restored and its points taken back,
+ * and the target state's own stock reservation is then applied. Every revert
+ * needs a reason and is written to the job's activity log.
+ */
+export async function revertJobStatus(
+  id: string,
+  input: { toStatus?: unknown; reason?: unknown },
+  shopId: string, userId: string, rootShopId: string,
+) {
+  const reason = typeof input.reason === 'string' ? input.reason.trim() : ''
+  if (!reason) throw new BusinessError('กรุณาระบุเหตุผลในการย้อนสถานะ', 422)
+  if (reason.length > 500) throw new BusinessError('เหตุผลยาวเกิน 500 ตัวอักษร', 422)
+  const toStatus = typeof input.toStatus === 'string' ? input.toStatus : ''
 
+  return runTransaction(async tx => {
+    const job = await tx.job.findFirst({ where: { id, shopId }, include: { jobParts: true, transfer: true } })
+    if (!job) throw new BusinessError('ไม่พบงาน', 404)
+    if (!isClosedStatus(job.status)) throw new BusinessError('ย้อนได้เฉพาะใบงานที่ส่งมอบหรือยกเลิกแล้ว', 422)
+    if (!canRevert(job.status, toStatus)) throw new BusinessError('สถานะปลายทางไม่ถูกต้อง', 422)
+    if (job.transfer && ['PENDING', 'ACCEPTED'].includes(job.transfer.status)) {
+      throw new BusinessError('ใบงานที่โอนออกไปแล้วย้อนสถานะไม่ได้', 422)
+    }
+
+    const parts = job.jobParts.filter(p => p.quantity > 0)
+    const from = job.status
+    let stockStatus = job.stockStatus
+
+    if (from === JOB_STATUS.delivered) {
+      if (stockStatus === 'deducted' && parts.length) {
+        await applyJobStock(tx, 'restore', parts, shopId, id, userId, 'revert')
+        stockStatus = 'reserved'
+      }
+      if (job.memberId) await reverseJobPoints(tx, { jobId: id, memberId: job.memberId, userId, reason })
+    }
+
+    // Line the reservation up with what the target state would hold.
+    const targetHoldsReservation = toStatus === JOB_STATUS.inProgress || toStatus === JOB_STATUS.completed
+    if (targetHoldsReservation && stockStatus === 'none' && parts.length) {
+      await applyJobStock(tx, 'reserve', parts, shopId, id, userId, 'revert')
+      stockStatus = 'reserved'
+    } else if (!targetHoldsReservation && stockStatus === 'reserved' && parts.length) {
+      await applyJobStock(tx, 'release', parts, shopId, id, userId, 'revert')
+      stockStatus = 'none'
+    }
+
+    await tx.crmActivity.create({ data: {
+      rootShopId, jobId: id, memberId: job.memberId, type: 'STATUS_CHANGE', body: reason, createdBy: userId,
+      meta: { kind: 'REVERT', from, to: toStatus },
+    } })
+
+    return tx.job.update({
+      where: { id },
+      data: { status: toStatus, stockStatus },
+      include: { jobParts: { include: { stockItem: { select: { id: true, name: true, unit: true } } } } },
+    })
+  })
+}

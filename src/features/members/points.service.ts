@@ -23,14 +23,53 @@ async function findMember(tx: Transaction, id: string, rootShopId: string) {
   return member
 }
 
+/** Points this job has handed out and not taken back. */
+async function netJobPoints(tx: Transaction, jobId: string): Promise<number> {
+  const sum = await tx.pointTransaction.aggregate({
+    _sum: { points: true },
+    where: { jobId, type: { in: ['EARN', 'ADJUST'] } },
+  })
+  return sum._sum.points ?? 0
+}
+
 export async function earnJobPoints(tx: Transaction, job: { id: string; memberId: string | null; totalPrice: number }) {
   if (!job.memberId) return
-  const existing = await tx.pointTransaction.findFirst({ where: { jobId: job.id, type: 'EARN' } })
-  if (existing) return
+  // Net rather than "any EARN exists": a reverted delivery leaves an EARN and a
+  // matching negative ADJUST behind, and re-delivering must award again.
+  if (await netJobPoints(tx, job.id) > 0) return
   const member = await tx.member.findFirst({ where: { id: job.memberId, deletedAt: null } })
   if (!member) return
   const points = pointsForJob(job.totalPrice, member.tier)
-  if (points > 0) await changeBalance(tx, member.id, points, { type: 'EARN', jobId: job.id })
+  if (points <= 0) return
+  // The database holds a partial unique index, one EARN per job (written by hand
+  // in migration 20261219000000; Prisma's schema cannot express it, so it is not
+  // declared there). A job delivered again after a revert therefore records its
+  // re-award as a job-linked ADJUST, keeping that invariant and a readable ledger:
+  // EARN +n, ADJUST -n (revert), ADJUST +n (re-delivery).
+  const alreadyEarned = await tx.pointTransaction.findFirst({ where: { jobId: job.id, type: 'EARN' }, select: { id: true } })
+  await changeBalance(tx, member.id, points, alreadyEarned
+    ? { type: 'ADJUST', jobId: job.id, note: 'ส่งมอบซ้ำหลังย้อนสถานะ' }
+    : { type: 'EARN', jobId: job.id })
+}
+
+/**
+ * Takes back whatever this job awarded, as a negative ADJUST that keeps the
+ * original EARN in the ledger. Fails if the member has since spent the points.
+ */
+export async function reverseJobPoints(tx: Transaction, input: { jobId: string; memberId: string; userId: string; reason: string }) {
+  const net = await netJobPoints(tx, input.jobId)
+  if (net <= 0) return
+  try {
+    await changeBalance(tx, input.memberId, -net, {
+      type: 'ADJUST', jobId: input.jobId, createdBy: input.userId,
+      note: `ย้อนสถานะใบงาน: ${input.reason}`,
+    })
+  } catch (error) {
+    if (error instanceof BusinessError) {
+      throw new BusinessError(`สมาชิกใช้แต้มจากใบงานนี้ไปแล้ว (${net} แต้ม) จึงย้อนสถานะไม่ได้`, 422)
+    }
+    throw error
+  }
 }
 
 export function adjustPoints(input: { id: string; rootShopId: string; delta: number; note?: string | null; userId: string }) {

@@ -3,13 +3,13 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import {
   Table, Input, Select, DatePicker, Button, Tag,
-  Space, Typography, Tooltip, Modal, message
+  Space, Typography, Tooltip, Modal, Alert, message
 } from 'antd'
-import { SearchOutlined, DownloadOutlined, EyeOutlined, EditOutlined } from '@ant-design/icons'
+import { SearchOutlined, DownloadOutlined, EyeOutlined, EditOutlined, UndoOutlined } from '@ant-design/icons'
 import { ClipboardList } from 'lucide-react'
 import type { ColumnsType, TablePaginationConfig } from 'antd/es/table'
 import type { RangePickerProps } from 'antd/es/date-picker'
-import { JOB_STATUS, JOB_STATUSES, canTransition } from '@/features/jobs/job-status'
+import { JOB_STATUS, JOB_STATUSES, REVERT_TARGETS, canTransition } from '@/features/jobs/job-status'
 
 const { Title } = Typography
 const { RangePicker } = DatePicker
@@ -59,7 +59,7 @@ interface JobRow {
   status: string
 }
 
-export default function ReportPage() {
+export default function JobReport({ canRevert = false }: { canRevert?: boolean }) {
   const [data, setData]           = useState<JobRow[]>([])
   const [total, setTotal]         = useState(0)
   const [loading, setLoading]     = useState(false)
@@ -69,6 +69,10 @@ export default function ReportPage() {
   const [dateTo, setDateTo]       = useState('')
   const [page, setPage]           = useState(1)
   const [pageSize, setPageSize]   = useState(20)
+  const [reverting, setReverting] = useState<JobRow | null>(null)
+  const [revertTo, setRevertTo]   = useState<string>(JOB_STATUS.completed)
+  const [revertReason, setRevertReason] = useState('')
+  const [revertBusy, setRevertBusy] = useState(false)
 
   const isFilterChange = useRef(false)
 
@@ -153,6 +157,28 @@ export default function ReportPage() {
     }
   }
 
+  const submitRevert = async () => {
+    if (!reverting) return
+    setRevertBusy(true)
+    try {
+      const res = await fetch(`/api/jobs/${reverting.id}/revert`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ toStatus: revertTo, reason: revertReason }),
+      })
+      const body = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(body.error || 'ย้อนสถานะไม่สำเร็จ')
+      message.success('ย้อนสถานะเรียบร้อย')
+      setReverting(null)
+      setRevertReason('')
+      fetchData()
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : 'ย้อนสถานะไม่สำเร็จ')
+    } finally {
+      setRevertBusy(false)
+    }
+  }
+
   const handleStatusChange = (id: string, newStatus: string) => {
     const confirm = CONFIRM_COPY[newStatus]
     if (!confirm) { void applyStatus(id, newStatus); return }
@@ -202,7 +228,19 @@ export default function ReportPage() {
       width: 220,
       render: (s: string, record: JobRow) => {
         if (TERMINAL.has(s)) {
-          return <Tag color={STATUS_COLORS[s] ?? 'default'} style={{ margin: 0 }}>{s}</Tag>
+          return (
+            <Space size={6}>
+              <Tag color={STATUS_COLORS[s] ?? 'default'} style={{ margin: 0 }}>{s}</Tag>
+              {canRevert && (
+                <Tooltip title="ย้อนสถานะ (ต้องระบุเหตุผล)">
+                  <Button
+                    size="small" type="text" icon={<UndoOutlined />}
+                    onClick={() => { setReverting(record); setRevertTo(JOB_STATUS.completed); setRevertReason('') }}
+                  />
+                </Tooltip>
+              )}
+            </Space>
+          )
         }
         // Always list the current value so a job in "ถ่ายงานออก" still renders.
         const targets = SELECTABLE_STATUSES.includes(s) ? SELECTABLE_STATUSES : [s, ...SELECTABLE_STATUSES]
@@ -301,6 +339,51 @@ export default function ReportPage() {
         scroll={{ x: 900 }}
         size="middle"
       />
+      <Modal
+        open={reverting !== null}
+        title={reverting ? `ย้อนสถานะใบงาน ${reverting.jobNo}` : ''}
+        onCancel={() => setReverting(null)}
+        onOk={submitRevert}
+        okText="ย้อนสถานะ"
+        cancelText="กลับ"
+        okButtonProps={{ danger: true, disabled: !revertReason.trim() }}
+        confirmLoading={revertBusy}
+        destroyOnHidden
+      >
+        {reverting && (
+          <Space direction="vertical" size={12} style={{ width: '100%' }}>
+            <Alert
+              type="warning" showIcon
+              message={reverting.status === JOB_STATUS.delivered ? 'ใบงานนี้ส่งมอบและเก็บเงินแล้ว' : 'ใบงานนี้ถูกยกเลิกแล้ว'}
+              description={reverting.status === JOB_STATUS.delivered
+                ? 'ระบบจะคืนอะไหล่ที่ตัดไปกลับเข้าคลัง และถอนแต้มที่ให้สมาชิกไปแล้ว (บันทึกเป็นรายการติดลบ ไม่ลบประวัติ) ถ้าสมาชิกใช้แต้มนั้นไปแล้วจะย้อนไม่ได้'
+                : 'ระบบจะจองอะไหล่ของใบงานนี้ใหม่ตามสถานะปลายทาง ถ้าของในคลังไม่พอจะย้อนไม่ได้'}
+            />
+            <div>
+              <Typography.Text strong>ย้อนกลับไปที่</Typography.Text>
+              <Select
+                style={{ width: '100%', marginTop: 4 }}
+                value={revertTo}
+                onChange={setRevertTo}
+                options={REVERT_TARGETS.map(st => ({
+                  label: <Tag color={STATUS_COLORS[st] ?? 'default'} style={{ margin: 0 }}>{st}</Tag>,
+                  value: st,
+                }))}
+              />
+            </div>
+            <div>
+              <Typography.Text strong>เหตุผล <Typography.Text type="danger">*</Typography.Text></Typography.Text>
+              <Input.TextArea
+                rows={3} maxLength={500} showCount
+                style={{ marginTop: 4 }}
+                value={revertReason}
+                onChange={e => setRevertReason(e.target.value)}
+                placeholder="เช่น กดส่งมอบผิดใบ / ลูกค้ายังไม่ได้ชำระเงิน"
+              />
+            </div>
+          </Space>
+        )}
+      </Modal>
     </div>
   )
 }

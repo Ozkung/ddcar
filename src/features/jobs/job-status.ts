@@ -29,6 +29,38 @@ export function canTransition(from: string, to: string): boolean {
   return isJobStatus(from) && isJobStatus(to) && (from === to || transitions[from].includes(to))
 }
 
+/** Delivered and cancelled: nothing can follow, and money, stock and points are settled. */
+export function isClosedStatus(status: string): boolean {
+  return status === JOB_STATUS.delivered || status === JOB_STATUS.cancelled
+}
+
+/**
+ * The only fields a closed job may still change. Everything here is
+ * descriptive text or a recorded reading; nothing moves money, stock, points,
+ * the lifecycle, the reporting period or who gets credit for the work.
+ */
+export const CLOSED_JOB_EDITABLE_FIELDS = [
+  'customerName', 'phone', 'licensePlate', 'odometer', 'symptoms', 'notes', 'cause',
+] as const
+
+/**
+ * Where a closed job may be sent back to. Never "ถ่ายงานออก" (only a transfer
+ * sets it) and never another closed state.
+ */
+export const REVERT_TARGETS: readonly JobStatus[] = [
+  JOB_STATUS.approved, JOB_STATUS.inProgress, JOB_STATUS.completed,
+]
+
+export function canRevert(from: string, to: string): boolean {
+  return isClosedStatus(from) && isJobStatus(to) && REVERT_TARGETS.includes(to)
+}
+
+/** Keys present in `input` that a closed job must not accept. */
+export function closedJobViolations(input: Record<string, unknown>): string[] {
+  const allowed = new Set<string>(CLOSED_JOB_EDITABLE_FIELDS)
+  return Object.keys(input).filter(key => input[key] !== undefined && !allowed.has(key))
+}
+
 export function stockActionFor(status: string, stock: string): 'reserve' | 'deduct' | 'release' | null {
   if ((status === JOB_STATUS.inProgress || status === JOB_STATUS.completed) && stock === 'none') return 'reserve'
   if (status === JOB_STATUS.delivered && stock === 'reserved') return 'deduct'
