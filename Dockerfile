@@ -35,12 +35,14 @@ COPY --from=builder /app/public ./public
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 
-# Migrations run at container start, and the Prisma CLI plus its schema engine
-# are not part of the traced bundle (@prisma/client is, so the query engine
-# comes along on its own).
+# Migrations run at container start, and the Prisma CLI is not part of the
+# traced bundle (@prisma/client is, so the query engine comes along on its own).
+# Copy the whole @prisma scope rather than just engines: the CLI pulls in
+# @prisma/debug, engines-version, fetch-engine and get-platform at runtime, and
+# omitting them fails with MODULE_NOT_FOUND before the first migration runs.
 COPY --from=builder /app/prisma ./prisma
 COPY --from=builder --chown=nextjs:nodejs /app/node_modules/prisma ./node_modules/prisma
-COPY --from=builder --chown=nextjs:nodejs /app/node_modules/@prisma/engines ./node_modules/@prisma/engines
+COPY --from=builder --chown=nextjs:nodejs /app/node_modules/@prisma ./node_modules/@prisma
 
 # Entrypoint script
 COPY scripts/entrypoint.sh ./entrypoint.sh
