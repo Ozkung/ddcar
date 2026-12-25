@@ -12,68 +12,33 @@ export const JOB_STATUSES = Object.values(JOB_STATUS)
 export const STOCK_STATUSES = ['none', 'reserved', 'deducted'] as const
 export type JobStockStatus = typeof STOCK_STATUSES[number]
 
-const transitions: Record<JobStatus, readonly JobStatus[]> = {
-  [JOB_STATUS.approved]: [JOB_STATUS.inProgress, JOB_STATUS.completed, JOB_STATUS.delivered, JOB_STATUS.cancelled],
-  [JOB_STATUS.inProgress]: [JOB_STATUS.completed, JOB_STATUS.delivered, JOB_STATUS.cancelled],
-  [JOB_STATUS.completed]: [JOB_STATUS.delivered, JOB_STATUS.cancelled],
-  [JOB_STATUS.delivered]: [],
-  [JOB_STATUS.cancelled]: [],
-  [JOB_STATUS.transferred]: [JOB_STATUS.inProgress, JOB_STATUS.completed, JOB_STATUS.delivered, JOB_STATUS.cancelled],
-}
-
 export function isJobStatus(value: unknown): value is JobStatus {
   return typeof value === 'string' && (JOB_STATUSES as string[]).includes(value)
 }
 
-export function canTransition(from: string, to: string): boolean {
-  return isJobStatus(from) && isJobStatus(to) && (from === to || transitions[from].includes(to))
+/**
+ * A job's status is whatever the shop says it is, forwards or backwards; the
+ * service brings stock and points into line with it. The one state nobody sets
+ * by hand is "ถ่ายงานออก": only accepting a transfer puts a job there.
+ */
+export function canSetStatus(from: string, to: string): boolean {
+  return isJobStatus(from) && isJobStatus(to) && (to !== JOB_STATUS.transferred || from === JOB_STATUS.transferred)
 }
 
-/** Delivered and cancelled: nothing can follow, and money, stock and points are settled. */
+/** Delivered and cancelled: the job is finished as far as the customer is concerned. */
 export function isClosedStatus(status: string): boolean {
   return status === JOB_STATUS.delivered || status === JOB_STATUS.cancelled
 }
 
-/**
- * The only fields a closed job may still change. Everything here is
- * descriptive text or a recorded reading; nothing moves money, stock, points,
- * the lifecycle, the reporting period or who gets credit for the work.
- */
-export const CLOSED_JOB_EDITABLE_FIELDS = [
-  'customerName', 'phone', 'licensePlate', 'odometer', 'symptoms', 'notes', 'cause',
-] as const
+/** Statuses a user may pick directly. */
+export const SELECTABLE_STATUSES: readonly JobStatus[] = JOB_STATUSES.filter(s => s !== JOB_STATUS.transferred)
 
 /**
- * Where a closed job may be sent back to. Never "ถ่ายงานออก" (only a transfer
- * sets it) and never another closed state.
+ * What a status holds against the shop's stock: work in progress keeps the
+ * parts reserved, a delivery has consumed them, anything else holds nothing.
  */
-export const REVERT_TARGETS: readonly JobStatus[] = [
-  JOB_STATUS.approved, JOB_STATUS.inProgress, JOB_STATUS.completed,
-]
-
-export function canRevert(from: string, to: string): boolean {
-  return isClosedStatus(from) && isJobStatus(to) && REVERT_TARGETS.includes(to)
-}
-
-/**
- * What jobs.edit_closed_full adds on top: the schedule, the technician, the
- * price (points are re-levelled) and the status (a revert, hence the reason).
- * Still never the parts, the member or the vehicle: parts are settled against
- * stock, and the other two decide whose points and whose history this is.
- */
-export const CLOSED_JOB_FULL_EDITABLE_FIELDS = [
-  ...CLOSED_JOB_EDITABLE_FIELDS, 'date', 'time', 'assignedTo', 'totalPrice', 'status', 'revertReason',
-] as const
-
-/** Keys present in `input` that a closed job must not accept. */
-export function closedJobViolations(input: Record<string, unknown>, options: { full?: boolean } = {}): string[] {
-  const allowed = new Set<string>(options.full ? CLOSED_JOB_FULL_EDITABLE_FIELDS : CLOSED_JOB_EDITABLE_FIELDS)
-  return Object.keys(input).filter(key => input[key] !== undefined && !allowed.has(key))
-}
-
-export function stockActionFor(status: string, stock: string): 'reserve' | 'deduct' | 'release' | null {
-  if ((status === JOB_STATUS.inProgress || status === JOB_STATUS.completed) && stock === 'none') return 'reserve'
-  if (status === JOB_STATUS.delivered && stock === 'reserved') return 'deduct'
-  if (status === JOB_STATUS.cancelled && stock === 'reserved') return 'release'
-  return null
+export function stockStateFor(status: string): JobStockStatus {
+  if (status === JOB_STATUS.inProgress || status === JOB_STATUS.completed) return 'reserved'
+  if (status === JOB_STATUS.delivered) return 'deducted'
+  return 'none'
 }

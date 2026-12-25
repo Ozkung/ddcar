@@ -1,10 +1,10 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { Alert, Button, Descriptions, Divider, Drawer, Empty, Space, Spin, Steps, Tag, Timeline, Typography, message } from 'antd'
-import { ArrowRightOutlined, CloseCircleOutlined, UndoOutlined } from '@ant-design/icons'
-import { JOB_STATUS, isClosedStatus } from '@/features/jobs/job-status'
-import { STAGES, STATUS_COLORS, nextStatusOf, skipTargetsOf, type JobDetail, type JobRow } from './report-shared'
+import { Alert, Button, Descriptions, Divider, Drawer, Empty, Select, Space, Spin, Steps, Tag, Timeline, Typography, message } from 'antd'
+import { ArrowRightOutlined, CloseCircleOutlined } from '@ant-design/icons'
+import { JOB_STATUS, SELECTABLE_STATUSES } from '@/features/jobs/job-status'
+import { STAGES, STATUS_COLORS, nextStatusOf, type JobDetail, type JobRow } from './report-shared'
 
 const { Text } = Typography
 
@@ -19,9 +19,16 @@ function formatBaht(value: number | undefined): string {
   return value === undefined ? '—' : `${value.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท`
 }
 
+/** A move to an earlier stage of the ladder, or out of a closed state. */
+function isBackward(from: string | undefined, to: string | undefined): boolean {
+  if (!from || !to) return false
+  if (from === JOB_STATUS.delivered || from === JOB_STATUS.cancelled) return to !== JOB_STATUS.cancelled
+  return STAGES.indexOf(to) >= 0 && STAGES.indexOf(to) < STAGES.indexOf(from)
+}
+
 /** antd Timeline accepts CSS colours, not the Tag presets. */
-function timelineColor(to: string | undefined, kind: string | undefined): string {
-  if (kind === 'REVERT') return 'red'
+function timelineColor(from: string | undefined, to: string | undefined): string {
+  if (isBackward(from, to)) return 'red'
   switch (to) {
     case JOB_STATUS.delivered: return 'green'
     case JOB_STATUS.cancelled: return 'red'
@@ -40,23 +47,20 @@ type Props = {
   job: JobRow | null
   open: boolean
   onClose: () => void
-  canChangeStatus: boolean
-  canRevert: boolean
+  canEdit: boolean
   /** Changes whenever the list refreshes, so the drawer reloads its detail. */
   refreshKey: number
+  /** The report's last refusal, shown next to the controls that caused it. */
+  error: string | null
   onRequestStatus: (job: JobRow, target: string) => void
-  onRequestRevert: (job: JobRow) => void
 }
 
 /**
  * One place for everything about a job's lifecycle: where it is, where it can
- * go, and how it got here. Every status action on the report page funnels
- * through the two callbacks so the confirmation and cancel-with-parts flows
- * live with the table, not here.
+ * go, and how it got here. Status actions funnel through the report's one
+ * callback so the confirmation lives with the table, not here.
  */
-export default function JobDrawer({
-  job, open, onClose, canChangeStatus, canRevert, refreshKey, onRequestStatus, onRequestRevert,
-}: Props) {
+export default function JobDrawer({ job, open, onClose, canEdit, refreshKey, error, onRequestStatus }: Props) {
   const [detail, setDetail] = useState<JobDetail | null>(null)
   const [loading, setLoading] = useState(false)
   const jobId = job?.id
@@ -84,11 +88,11 @@ export default function JobDrawer({
   const extra: JobDetail | null = detail && detail.id === jobId ? detail : null
   const current: JobRow | null = extra ?? job
   const status = current?.status ?? ''
-  const closed = isClosedStatus(status)
   const stageIndex = STAGES.indexOf(status)
   const next = nextStatusOf(status)
-  const skips = skipTargetsOf(status)
   const activities = extra?.activities ?? []
+  const options = (SELECTABLE_STATUSES.includes(status as typeof SELECTABLE_STATUSES[number]) ? SELECTABLE_STATUSES : [status, ...SELECTABLE_STATUSES])
+    .map(st => ({ label: <Tag color={STATUS_COLORS[st] ?? 'default'} style={{ margin: 0 }}>{st}</Tag>, value: st }))
 
   return (
     <Drawer
@@ -147,42 +151,40 @@ export default function JobDrawer({
             },
           ]} />
 
-          <Divider orientation="left" style={{ fontWeight: 600 }}>การดำเนินการ</Divider>
-          {!closed && canChangeStatus && (
+          <Divider orientation="left" style={{ fontWeight: 600 }}>สถานะ</Divider>
+          {canEdit ? (
             <Space direction="vertical" size={8} style={{ width: '100%' }}>
+              {error && <Alert type="error" showIcon message={error} />}
+              <Select
+                value={status}
+                style={{ width: '100%' }}
+                onChange={(target) => onRequestStatus(current, target)}
+                options={options}
+              />
               {next && (
-                <Button type="primary" size="large" block icon={<ArrowRightOutlined />} onClick={() => onRequestStatus(current, next)}>
+                <Button type="primary" block icon={<ArrowRightOutlined />} onClick={() => onRequestStatus(current, next)}>
                   {next}
                 </Button>
               )}
-              {skips.length > 0 && (
-                <Space wrap size={6}>
-                  {skips.map(s => (
-                    <Button key={s} size="small" onClick={() => onRequestStatus(current, s)}>ข้ามไป: {s}</Button>
-                  ))}
-                </Space>
+              {status !== JOB_STATUS.cancelled && (
+                <Button danger block icon={<CloseCircleOutlined />} onClick={() => onRequestStatus(current, JOB_STATUS.cancelled)}>
+                  ยกเลิกใบงาน
+                </Button>
               )}
-              <Button danger block icon={<CloseCircleOutlined />} onClick={() => onRequestStatus(current, JOB_STATUS.cancelled)}>
-                ยกเลิกใบงาน
-              </Button>
+              <Text type="secondary" style={{ fontSize: 12 }}>
+                เลือกสถานะใดก็ได้ ระบบจะจอง/ตัด/คืนอะไหล่และปรับแต้มสมาชิกให้ตรงกับสถานะเอง
+              </Text>
             </Space>
-          )}
-          {!closed && !canChangeStatus && (
-            <Text type="secondary">คุณไม่มีสิทธิ์เปลี่ยนสถานะใบงาน</Text>
-          )}
-          {closed && canRevert && (
-            <Button icon={<UndoOutlined />} onClick={() => onRequestRevert(current)}>ย้อนสถานะ (ต้องระบุเหตุผล)</Button>
-          )}
-          {closed && !canRevert && (
-            <Text type="secondary">ใบงานปิดแล้ว</Text>
+          ) : (
+            <Text type="secondary">คุณไม่มีสิทธิ์แก้ไขใบงาน</Text>
           )}
 
-          <Divider orientation="left" style={{ fontWeight: 600 }}>ประวัติสถานะ</Divider>
+          <Divider orientation="left" style={{ fontWeight: 600 }}>ประวัติ</Divider>
           {activities.length === 0 ? (
-            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="ยังไม่มีประวัติการเปลี่ยนสถานะ" />
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="ยังไม่มีประวัติการเปลี่ยนแปลง" />
           ) : (
             <Timeline items={activities.map(a => ({
-              color: timelineColor(a.meta?.to, a.meta?.kind),
+              color: a.meta?.kind === 'PRICE_CHANGE' ? 'gold' : timelineColor(a.meta?.from, a.meta?.to),
               children: (
                 <div>
                   <Text strong>{a.actorName}</Text>
@@ -194,9 +196,8 @@ export default function JobDrawer({
                     </div>
                   ) : (
                     <div>
-                      {a.meta?.kind === 'REVERT' && <Tag color="red" style={{ marginRight: 6 }}>ย้อน</Tag>}
+                      {isBackward(a.meta?.from, a.meta?.to) && <Tag color="red" style={{ marginRight: 6 }}>ย้อน</Tag>}
                       {a.meta?.from ?? '—'} → <Text strong>{a.meta?.to ?? '—'}</Text>
-                      {a.meta?.partsConsumed === true && <Tag style={{ marginLeft: 6 }}>หักอะไหล่</Tag>}
                     </div>
                   )}
                   {a.body && <Text type="secondary" style={{ fontSize: 12 }}>{a.body}</Text>}

@@ -74,52 +74,115 @@ integration('job, stock and loyalty transactions (PostgreSQL)', () => {
     expect(new Set(created.map(job => job.jobNo)).size).toBe(3)
   })
 
-  it('reserves, deducts and earns once on delivery', async () => {
+  it('reserves on work, deducts and earns on delivery, and stays consistent under a double delivery', async () => {
     const job = await jobs.createJob(input(), fixture.shopId, fixture.staffId, fixture.shopId)
     await jobs.updateJob(job.id, { status: status.inProgress }, fixture.shopId, fixture.staffId, fixture.shopId)
     expect((await prisma.stockItem.findUniqueOrThrow({ where: { id: fixture.itemId } })).reserved).toBe(2)
-    const results = await Promise.allSettled([1, 2].map(() =>
+    // Two deliveries at once: whichever order they land in, the second finds
+    // nothing left to move, so stock and points end up exactly once.
+    await Promise.allSettled([1, 2].map(() =>
       jobs.updateJob(job.id, { status: status.delivered }, fixture.shopId, fixture.staffId, fixture.shopId)))
-    expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1)
     const item = await prisma.stockItem.findUniqueOrThrow({ where: { id: fixture.itemId } })
     expect([item.quantity, item.reserved]).toEqual([3, 0])
     expect(await prisma.pointTransaction.count({ where: { jobId: job.id, type: 'EARN' } })).toBe(1)
     expect((await prisma.member.findUniqueOrThrow({ where: { id: fixture.memberId } })).pointsBalance).toBe(110)
   })
 
-  it('releases reservations when a job is cancelled', async () => {
-    const job = await jobs.createJob({ ...input(), status: status.inProgress }, fixture.shopId, fixture.staffId, fixture.shopId)
-    await jobs.updateJob(job.id, { status: status.cancelled }, fixture.shopId, fixture.staffId, fixture.shopId)
-    const item = await prisma.stockItem.findUniqueOrThrow({ where: { id: fixture.itemId } })
-    expect([item.quantity, item.reserved]).toEqual([5, 0])
-    await expect(jobs.updateJob(job.id, { status: status.inProgress }, fixture.shopId, fixture.staffId, fixture.shopId)).rejects.toThrow()
-  })
-
-  it('lets a priced job on a placeholder vehicle be cancelled without a VIN', async () => {
-    // Legacy rows and later vehicle edits can leave a priced job on a vehicle
-    // with no VIN. Delivery still needs one, but cancelling issues nothing to
-    // the customer and must not be blocked by the readiness gate.
-    const placeholder = await prisma.vehicle.create({ data: {
-      rootShopId: fixture.shopId, vehicleKey: `P-${randomUUID()}`, identityType: 'PLACEHOLDER',
-      plateRaw: 'NOVIN', plateNorm: 'NOVIN', currentOwnerId: fixture.memberId,
-    } })
-    try {
-      const job = await prisma.job.create({ data: {
-        jobNo: `TEST-${randomUUID()}`, shopId: fixture.shopId, createdBy: fixture.staffId, date: fixture.date, time: '10:00',
-        customerName: 'Customer', phone: '123', licensePlate: 'NOVIN', odometer: 100, symptoms: [], cause: 'Service',
-        totalPrice: 1000, status: status.approved, memberId: fixture.memberId, vehicleId: placeholder.id,
-      } })
-      await expect(jobs.updateJob(job.id, { status: status.delivered }, fixture.shopId, fixture.staffId, fixture.shopId))
-        .rejects.toThrow('VIN')
-      const cancelled = await jobs.updateJob(job.id, { status: status.cancelled }, fixture.shopId, fixture.staffId, fixture.shopId)
-      expect(cancelled.status).toBe(status.cancelled)
-    } finally {
-      await prisma.job.deleteMany({ where: { vehicleId: placeholder.id } })
-      await prisma.vehicle.delete({ where: { id: placeholder.id } })
+  it('moves stock with the status in both directions', async () => {
+    const stock = async () => {
+      const item = await prisma.stockItem.findUniqueOrThrow({ where: { id: fixture.itemId } })
+      return [item.quantity, item.reserved]
     }
+    const balance = async () => (await prisma.member.findUniqueOrThrow({ where: { id: fixture.memberId } })).pointsBalance
+    const set = (id: string, to: string) => jobs.updateJob(id, { status: to }, fixture.shopId, fixture.staffId, fixture.shopId)
+
+    const job = await jobs.createJob({ ...input(), status: status.inProgress }, fixture.shopId, fixture.staffId, fixture.shopId)
+    expect(await stock()).toEqual([5, 2])
+    await set(job.id, status.cancelled)
+    expect(await stock()).toEqual([5, 0])
+    // Back to work: the reservation comes back.
+    expect((await set(job.id, status.inProgress)).stockStatus).toBe('reserved')
+    expect(await stock()).toEqual([5, 2])
+    // Approved holds nothing.
+    await set(job.id, status.approved)
+    expect(await stock()).toEqual([5, 0])
+    // Straight to delivered from approved: reserve and deduct in one go, points awarded.
+    await set(job.id, status.delivered)
+    expect(await stock()).toEqual([3, 0])
+    expect(await balance()).toBe(110)
+    // And all the way back: stock restored and released, points taken back.
+    const reopened = await set(job.id, status.approved)
+    expect(reopened.stockStatus).toBe('none')
+    expect(await stock()).toEqual([5, 0])
+    expect(await balance()).toBe(100)
+    // The ledger keeps every step: one EARN, then the reversal.
+    expect(await prisma.pointTransaction.count({ where: { jobId: job.id, type: 'EARN' } })).toBe(1)
+    expect(await prisma.pointTransaction.count({ where: { jobId: job.id, type: 'ADJUST' } })).toBe(1)
   })
 
-  it('moves a pre-register job with no vehicle along its lifecycle without a VIN', async () => {
+  it('edits anything on a delivered job: price re-levels points, a new part list swaps stock', async () => {
+    const stock = async () => {
+      const item = await prisma.stockItem.findUniqueOrThrow({ where: { id: fixture.itemId } })
+      return [item.quantity, item.reserved]
+    }
+    const balance = async () => (await prisma.member.findUniqueOrThrow({ where: { id: fixture.memberId } })).pointsBalance
+    const edit = (id: string, fields: Parameters<typeof jobs.updateJob>[1]) => jobs.updateJob(id, fields, fixture.shopId, fixture.staffId, fixture.shopId)
+
+    const job = await jobs.createJob(input(), fixture.shopId, fixture.staffId, fixture.shopId)
+    await edit(job.id, { status: status.delivered })
+    expect(await balance()).toBe(110)
+    expect(await stock()).toEqual([3, 0])
+
+    // Text and schedule: no side effects.
+    const fixed = await edit(job.id, { customerName: 'Corrected name', licensePlate: 'กข 1234', date: '2030-01-02' })
+    expect([fixed.customerName, fixed.licensePlate, fixed.date, fixed.status]).toEqual(['Corrected name', 'กข 1234', '2030-01-02', status.delivered])
+
+    // Price up and down: the member holds exactly what the current price earns.
+    await edit(job.id, { totalPrice: 1500 })
+    expect(await balance()).toBe(115)
+    await edit(job.id, { totalPrice: 800 })
+    expect(await balance()).toBe(108)
+    expect(await prisma.pointTransaction.count({ where: { jobId: job.id, type: 'EARN' } })).toBe(1)
+    expect(await stock()).toEqual([3, 0])
+
+    // Fewer parts on a delivered job: the old two come back, the new one goes out.
+    const swapped = await edit(job.id, { parts: [{ stockItemId: fixture.itemId, quantity: 1 }] })
+    expect(swapped.stockStatus).toBe('deducted')
+    expect(await stock()).toEqual([4, 0])
+
+    // Back to completed: the one part is restored to a reservation, points withdrawn.
+    const back = await edit(job.id, { status: status.completed })
+    expect(back.stockStatus).toBe('reserved')
+    expect(await stock()).toEqual([5, 1])
+    expect(await balance()).toBe(100)
+
+    // Delivered again at the new price.
+    await edit(job.id, { status: status.delivered })
+    expect(await stock()).toEqual([4, 0])
+    expect(await balance()).toBe(108)
+
+    const audit = await prisma.crmActivity.findMany({ where: { jobId: job.id, type: 'STATUS_CHANGE' }, orderBy: { createdAt: 'asc' } })
+    expect(audit.map(a => (a.meta as { kind: string }).kind)).toEqual(['TRANSITION', 'PRICE_CHANGE', 'PRICE_CHANGE', 'TRANSITION', 'TRANSITION'])
+  })
+
+  it('refuses to take back points the member has already spent', async () => {
+    const job = await jobs.createJob(input(), fixture.shopId, fixture.staffId, fixture.shopId)
+    await jobs.updateJob(job.id, { status: status.delivered }, fixture.shopId, fixture.staffId, fixture.shopId)
+    await points.transferPoints({ fromId: fixture.memberId, toId: fixture.otherId, amount: 105, rootShopId: fixture.shopId, userId: 'staff' })
+    await expect(jobs.updateJob(job.id, { status: status.completed }, fixture.shopId, fixture.staffId, fixture.shopId))
+      .rejects.toThrow('ใช้แต้ม')
+    // Nothing moved: still delivered, stock still deducted.
+    const after = await prisma.job.findUniqueOrThrow({ where: { id: job.id } })
+    expect([after.status, after.stockStatus]).toEqual([status.delivered, 'deducted'])
+  })
+
+  it('leaves "ถ่ายงานออก" to the transfer flow', async () => {
+    const job = await jobs.createJob(input(), fixture.shopId, fixture.staffId, fixture.shopId)
+    await expect(jobs.updateJob(job.id, { status: status.transferred }, fixture.shopId, fixture.staffId, fixture.shopId))
+      .rejects.toThrow('ถ่ายงานออก')
+  })
+
+  it('moves a job with no vehicle in the register along its lifecycle', async () => {
     // Created straight in the table, as every job was before the vehicle
     // register existed: no member, no vehicle, a price, an open status.
     const legacy = await prisma.job.create({ data: {
@@ -128,167 +191,16 @@ integration('job, stock and loyalty transactions (PostgreSQL)', () => {
       cause: 'Old job', totalPrice: 222, status: status.approved,
     } })
     try {
-      const inProgress = await jobs.updateJob(legacy.id, { status: status.inProgress }, fixture.shopId, fixture.staffId, fixture.shopId)
-      expect(inProgress.status).toBe(status.inProgress)
-      // Filling in the customer and the plate is text on the job, not a vehicle link.
+      expect((await jobs.updateJob(legacy.id, { status: status.inProgress }, fixture.shopId, fixture.staffId, fixture.shopId)).status).toBe(status.inProgress)
       const filled = await jobs.updateJob(legacy.id, { customerName: 'Late customer', phone: '0800000000', licensePlate: 'กข 9999' }, fixture.shopId, fixture.staffId, fixture.shopId)
       expect(filled.licensePlate).toBe('กข 9999')
       expect(filled.vehicleId).toBeNull()
-      // Naming a member does bring the gate back: that member has no VIN-ready vehicle on this plate.
-      await expect(jobs.updateJob(legacy.id, { memberId: fixture.memberId }, fixture.shopId, fixture.staffId, fixture.shopId))
-        .rejects.toThrow('VIN')
       const delivered = await jobs.updateJob(legacy.id, { status: status.delivered }, fixture.shopId, fixture.staffId, fixture.shopId)
-      expect(delivered.status).toBe(status.delivered)
-      expect(delivered.vehicleId).toBeNull()
+      expect([delivered.status, delivered.vehicleId]).toEqual([status.delivered, null])
     } finally {
       await prisma.crmActivity.deleteMany({ where: { jobId: legacy.id } })
       await prisma.job.delete({ where: { id: legacy.id } })
     }
-  })
-
-  it('lets a closed job take text-only corrections with the right permission', async () => {
-    const job = await jobs.createJob(input(), fixture.shopId, fixture.staffId, fixture.shopId)
-    await jobs.updateJob(job.id, { status: status.delivered }, fixture.shopId, fixture.staffId, fixture.shopId)
-    const edit = { customerName: 'Corrected name', licensePlate: 'กข 1234' }
-
-    await expect(jobs.updateJob(job.id, edit, fixture.shopId, fixture.staffId, fixture.shopId))
-      .rejects.toThrow('ปิดแล้ว')
-    const fixed = await jobs.updateJob(job.id, edit, fixture.shopId, fixture.staffId, fixture.shopId, { canEditClosed: true })
-    expect(fixed.customerName).toBe('Corrected name')
-    expect(fixed.licensePlate).toBe('กข 1234')
-    expect(fixed.status).toBe(status.delivered)
-
-    // The permission does not reopen anything financial or operational.
-    for (const forbidden of [{ totalPrice: 5 }, { status: status.completed }, { parts: [] }, { date: '2030-01-02' }]) {
-      await expect(jobs.updateJob(job.id, forbidden, fixture.shopId, fixture.staffId, fixture.shopId, { canEditClosed: true }))
-        .rejects.toThrow('แก้ไม่ได้')
-    }
-
-    // Stock stays deducted and points were awarded exactly once.
-    const item = await prisma.stockItem.findUniqueOrThrow({ where: { id: fixture.itemId } })
-    expect([item.quantity, item.reserved]).toEqual([3, 0])
-    expect(await prisma.pointTransaction.count({ where: { jobId: job.id, type: 'EARN' } })).toBe(1)
-  })
-
-  it('with the full grant a closed job takes a new price, re-levels points, and reopens with a reason', async () => {
-    const full = { canEditClosed: true, canEditClosedFull: true }
-    const job = await jobs.createJob(input(), fixture.shopId, fixture.staffId, fixture.shopId)
-    await jobs.updateJob(job.id, { status: status.delivered }, fixture.shopId, fixture.staffId, fixture.shopId)
-    const balance = async () => (await prisma.member.findUniqueOrThrow({ where: { id: fixture.memberId } })).pointsBalance
-    expect(await balance()).toBe(110)
-
-    // Price up: the member gains exactly the difference, as a job-linked ADJUST.
-    const repriced = await jobs.updateJob(job.id, { totalPrice: 1500 }, fixture.shopId, fixture.staffId, fixture.shopId, full)
-    expect(Number(repriced.totalPrice)).toBe(1500)
-    expect(repriced.status).toBe(status.delivered)
-    expect(await balance()).toBe(115)
-    // Price down: the difference comes back out.
-    await jobs.updateJob(job.id, { totalPrice: 800 }, fixture.shopId, fixture.staffId, fixture.shopId, full)
-    expect(await balance()).toBe(108)
-    expect(await prisma.pointTransaction.count({ where: { jobId: job.id, type: 'EARN' } })).toBe(1)
-    // Stock is untouched by a price correction.
-    let item = await prisma.stockItem.findUniqueOrThrow({ where: { id: fixture.itemId } })
-    expect([item.quantity, item.reserved]).toEqual([3, 0])
-
-    // Still never the parts, and a status change needs a reason and a legal target.
-    await expect(jobs.updateJob(job.id, { parts: [] }, fixture.shopId, fixture.staffId, fixture.shopId, full)).rejects.toThrow('แก้ไม่ได้')
-    await expect(jobs.updateJob(job.id, { status: status.completed }, fixture.shopId, fixture.staffId, fixture.shopId, full)).rejects.toThrow('เหตุผล')
-    await expect(jobs.updateJob(job.id, { status: status.transferred, revertReason: 'x' }, fixture.shopId, fixture.staffId, fixture.shopId, full)).rejects.toThrow('ปลายทาง')
-
-    // Reopen from the edit path: same effects as the revert endpoint.
-    const reopened = await jobs.updateJob(job.id, { status: status.completed, revertReason: 'ลูกค้าขอแก้ราคา', totalPrice: 900 }, fixture.shopId, fixture.staffId, fixture.shopId, full)
-    expect(reopened.status).toBe(status.completed)
-    expect(reopened.stockStatus).toBe('reserved')
-    expect(Number(reopened.totalPrice)).toBe(900)
-    item = await prisma.stockItem.findUniqueOrThrow({ where: { id: fixture.itemId } })
-    expect([item.quantity, item.reserved]).toEqual([5, 2])
-    expect(await balance()).toBe(100)
-    const audit = await prisma.crmActivity.findMany({ where: { jobId: job.id, type: 'STATUS_CHANGE' }, orderBy: { createdAt: 'asc' } })
-    expect(audit.map(a => (a.meta as { kind: string }).kind)).toEqual(['TRANSITION', 'PRICE_CHANGE', 'PRICE_CHANGE', 'REVERT', 'PRICE_CHANGE'])
-  })
-
-  it('reverting a delivery restores stock, takes points back, and re-delivery awards again', async () => {
-    const job = await jobs.createJob(input(), fixture.shopId, fixture.staffId, fixture.shopId)
-    await jobs.updateJob(job.id, { status: status.delivered }, fixture.shopId, fixture.staffId, fixture.shopId)
-    expect((await prisma.member.findUniqueOrThrow({ where: { id: fixture.memberId } })).pointsBalance).toBe(110)
-
-    await expect(jobs.revertJobStatus(job.id, { toStatus: status.completed, reason: '' }, fixture.shopId, fixture.staffId, fixture.shopId))
-      .rejects.toThrow('เหตุผล')
-    await expect(jobs.revertJobStatus(job.id, { toStatus: status.transferred, reason: 'x' }, fixture.shopId, fixture.staffId, fixture.shopId))
-      .rejects.toThrow('ปลายทาง')
-
-    const reverted = await jobs.revertJobStatus(job.id, { toStatus: status.completed, reason: 'กดผิดใบ' }, fixture.shopId, fixture.staffId, fixture.shopId)
-    expect(reverted.status).toBe(status.completed)
-    expect(reverted.stockStatus).toBe('reserved')
-    let item = await prisma.stockItem.findUniqueOrThrow({ where: { id: fixture.itemId } })
-    expect([item.quantity, item.reserved]).toEqual([5, 2])
-    expect((await prisma.member.findUniqueOrThrow({ where: { id: fixture.memberId } })).pointsBalance).toBe(100)
-    // The original EARN is kept; the reversal sits beside it.
-    expect(await prisma.pointTransaction.count({ where: { jobId: job.id, type: 'EARN' } })).toBe(1)
-    expect(await prisma.pointTransaction.count({ where: { jobId: job.id, type: 'ADJUST' } })).toBe(1)
-    // Two audit rows: the delivery itself (TRANSITION) and the revert.
-    const audit = await prisma.crmActivity.findMany({ where: { jobId: job.id, type: 'STATUS_CHANGE' }, orderBy: { createdAt: 'asc' } })
-    expect(audit.map(a => (a.meta as { kind: string }).kind)).toEqual(['TRANSITION', 'REVERT'])
-    expect((audit[1]!.meta as { from: string; to: string })).toMatchObject({ from: status.delivered, to: status.completed })
-
-    // Delivering again must award again, exactly once more.
-    await jobs.updateJob(job.id, { status: status.delivered }, fixture.shopId, fixture.staffId, fixture.shopId)
-    item = await prisma.stockItem.findUniqueOrThrow({ where: { id: fixture.itemId } })
-    expect([item.quantity, item.reserved]).toEqual([3, 0])
-    expect((await prisma.member.findUniqueOrThrow({ where: { id: fixture.memberId } })).pointsBalance).toBe(110)
-    const net = await prisma.pointTransaction.aggregate({ _sum: { points: true }, where: { jobId: job.id } })
-    expect(net._sum.points).toBe(10)
-    // The one-EARN-per-job index holds: the re-award is a job-linked ADJUST.
-    expect(await prisma.pointTransaction.count({ where: { jobId: job.id, type: 'EARN' } })).toBe(1)
-    expect(await prisma.pointTransaction.count({ where: { jobId: job.id, type: 'ADJUST' } })).toBe(2)
-  })
-
-  it('reverting a cancellation re-reserves the parts for an open state', async () => {
-    const job = await jobs.createJob({ ...input(), status: status.inProgress }, fixture.shopId, fixture.staffId, fixture.shopId)
-    await jobs.updateJob(job.id, { status: status.cancelled }, fixture.shopId, fixture.staffId, fixture.shopId)
-    let item = await prisma.stockItem.findUniqueOrThrow({ where: { id: fixture.itemId } })
-    expect([item.quantity, item.reserved]).toEqual([5, 0])
-
-    const reverted = await jobs.revertJobStatus(job.id, { toStatus: status.inProgress, reason: 'ลูกค้าเปลี่ยนใจ' }, fixture.shopId, fixture.staffId, fixture.shopId)
-    expect(reverted.status).toBe(status.inProgress)
-    item = await prisma.stockItem.findUniqueOrThrow({ where: { id: fixture.itemId } })
-    expect([item.quantity, item.reserved]).toEqual([5, 2])
-
-    // An open job cannot be "reverted": that is what PATCH is for.
-    await expect(jobs.revertJobStatus(job.id, { toStatus: status.approved, reason: 'x' }, fixture.shopId, fixture.staffId, fixture.shopId))
-      .rejects.toThrow('เฉพาะใบงานที่ส่งมอบหรือยกเลิก')
-  })
-
-  it('cancelling with consumed parts deducts stock, and a revert brings it back', async () => {
-    const job = await jobs.createJob({ ...input(), status: status.inProgress }, fixture.shopId, fixture.staffId, fixture.shopId)
-    let item = await prisma.stockItem.findUniqueOrThrow({ where: { id: fixture.itemId } })
-    expect([item.quantity, item.reserved]).toEqual([5, 2])
-
-    const cancelled = await jobs.updateJob(job.id, { status: status.cancelled, partsConsumed: true }, fixture.shopId, fixture.staffId, fixture.shopId)
-    expect(cancelled.stockStatus).toBe('deducted')
-    item = await prisma.stockItem.findUniqueOrThrow({ where: { id: fixture.itemId } })
-    expect([item.quantity, item.reserved]).toEqual([3, 0])
-    expect(await prisma.stockAdjustLog.count({ where: { stockItemId: fixture.itemId, reason: `cancel:${job.id}` } })).toBe(1)
-
-    const reverted = await jobs.revertJobStatus(job.id, { toStatus: status.inProgress, reason: 'ถอดอะไหล่คืนแล้ว' }, fixture.shopId, fixture.staffId, fixture.shopId)
-    expect(reverted.stockStatus).toBe('reserved')
-    item = await prisma.stockItem.findUniqueOrThrow({ where: { id: fixture.itemId } })
-    expect([item.quantity, item.reserved]).toEqual([5, 2])
-  })
-
-  it('cancelling an approved job with consumed parts reserves and deducts in one step', async () => {
-    const job = await jobs.createJob(input(), fixture.shopId, fixture.staffId, fixture.shopId) // approved: nothing reserved yet
-    await jobs.updateJob(job.id, { status: status.cancelled, partsConsumed: true }, fixture.shopId, fixture.staffId, fixture.shopId)
-    const item = await prisma.stockItem.findUniqueOrThrow({ where: { id: fixture.itemId } })
-    expect([item.quantity, item.reserved]).toEqual([3, 0])
-  })
-
-  it('cancelling without consumed parts still releases the reservation', async () => {
-    const job = await jobs.createJob({ ...input(), status: status.inProgress }, fixture.shopId, fixture.staffId, fixture.shopId)
-    const cancelled = await jobs.updateJob(job.id, { status: status.cancelled, partsConsumed: false }, fixture.shopId, fixture.staffId, fixture.shopId)
-    expect(cancelled.stockStatus).toBe('none')
-    const item = await prisma.stockItem.findUniqueOrThrow({ where: { id: fixture.itemId } })
-    expect([item.quantity, item.reserved]).toEqual([5, 0])
   })
 
   it('writes every status change to the job activity log', async () => {

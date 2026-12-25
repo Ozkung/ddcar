@@ -1,4 +1,4 @@
-import { JOB_STATUS, JOB_STATUSES, canTransition } from '@/features/jobs/job-status'
+import { JOB_STATUS } from '@/features/jobs/job-status'
 
 export type JobPartRow = {
   stockItemId: string
@@ -30,7 +30,7 @@ export type StatusActivity = {
   createdAt: string
   body: string | null
   actorName: string
-  meta: { kind?: string; from?: string; to?: string; partsConsumed?: boolean; fromPrice?: number; toPrice?: number } | null
+  meta: { kind?: string; from?: string; to?: string; fromPrice?: number; toPrice?: number } | null
 }
 
 /** GET /api/jobs/[id]: the row plus what the drawer shows. */
@@ -50,9 +50,6 @@ export const STATUS_COLORS: Record<string, string> = {
   [JOB_STATUS.transferred]: 'purple',
 }
 
-/** Closed states: nothing can follow them. */
-export const TERMINAL = new Set<string>([JOB_STATUS.delivered, JOB_STATUS.cancelled])
-
 /** The normal path a job walks, in order; used for the stepper. */
 export const STAGES: readonly string[] = [
   JOB_STATUS.approved, JOB_STATUS.inProgress, JOB_STATUS.completed, JOB_STATUS.delivered,
@@ -69,15 +66,10 @@ export function nextStatusOf(status: string): string | null {
   }
 }
 
-/**
- * Forward targets other than the obvious next one and other than cancel, which
- * gets its own control because it asks about the parts.
- */
-export function skipTargetsOf(status: string): string[] {
-  const next = nextStatusOf(status)
-  return JOB_STATUSES.filter(s =>
-    s !== status && s !== next && s !== JOB_STATUS.cancelled && s !== JOB_STATUS.transferred && canTransition(status, s))
+/** Hint shown before a status is applied; the service does the rest. */
+export function statusEffect(from: string, to: string, hasParts: boolean): string | null {
+  if (to === JOB_STATUS.delivered) return `ตัดอะไหล่จากคลัง${hasParts ? '' : ' (ไม่มีอะไหล่ในใบนี้)'} และให้แต้มสมาชิกตามราคาสุทธิ`
+  if (from === JOB_STATUS.delivered) return 'คืนอะไหล่ที่ตัดไปเข้าคลัง และถอนแต้มที่ให้สมาชิกไปแล้ว'
+  if (to === JOB_STATUS.cancelled) return hasParts ? 'ปล่อยอะไหล่ที่จองไว้กลับเข้าคลัง' : null
+  return null
 }
-
-/** Statuses a user may pick in the row dropdown; "ถ่ายงานออก" is set only by a transfer. */
-export const SELECTABLE_STATUSES: string[] = JOB_STATUSES.filter(s => s !== JOB_STATUS.transferred)

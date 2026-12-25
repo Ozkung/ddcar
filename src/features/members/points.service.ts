@@ -32,61 +32,31 @@ async function netJobPoints(tx: Transaction, jobId: string): Promise<number> {
   return sum._sum.points ?? 0
 }
 
-export async function earnJobPoints(tx: Transaction, job: { id: string; memberId: string | null; totalPrice: number }) {
-  if (!job.memberId) return
-  // Net rather than "any EARN exists": a reverted delivery leaves an EARN and a
-  // matching negative ADJUST behind, and re-delivering must award again.
-  if (await netJobPoints(tx, job.id) > 0) return
-  const member = await tx.member.findFirst({ where: { id: job.memberId, deletedAt: null } })
-  if (!member) return
-  const points = pointsForJob(job.totalPrice, member.tier)
-  if (points <= 0) return
-  // The database holds a partial unique index, one EARN per job (written by hand
-  // in migration 20261219000000; Prisma's schema cannot express it, so it is not
-  // declared there). A job delivered again after a revert therefore records its
-  // re-award as a job-linked ADJUST, keeping that invariant and a readable ledger:
-  // EARN +n, ADJUST -n (revert), ADJUST +n (re-delivery).
-  const alreadyEarned = await tx.pointTransaction.findFirst({ where: { jobId: job.id, type: 'EARN' }, select: { id: true } })
-  await changeBalance(tx, member.id, points, alreadyEarned
-    ? { type: 'ADJUST', jobId: job.id, note: 'ส่งมอบซ้ำหลังย้อนสถานะ' }
-    : { type: 'EARN', jobId: job.id })
-}
-
 /**
- * Takes back whatever this job awarded, as a negative ADJUST that keeps the
- * original EARN in the ledger. Fails if the member has since spent the points.
+ * Brings the points a job has handed out into line with what it should hold:
+ * what the total earns at the member's current tier when the job is delivered,
+ * nothing otherwise. One job-linked transaction carries the difference. The
+ * first award is the EARN (the database allows one per job); every later move,
+ * up or down, is an ADJUST, so the ledger reads as a history and never loses
+ * the original line. Taking points back fails if the member has spent them.
  */
-export async function reverseJobPoints(tx: Transaction, input: { jobId: string; memberId: string; userId: string; reason: string }) {
-  const net = await netJobPoints(tx, input.jobId)
-  if (net <= 0) return
-  try {
-    await changeBalance(tx, input.memberId, -net, {
-      type: 'ADJUST', jobId: input.jobId, createdBy: input.userId,
-      note: `ย้อนสถานะใบงาน: ${input.reason}`,
-    })
-  } catch (error) {
-    if (error instanceof BusinessError) {
-      throw new BusinessError(`สมาชิกใช้แต้มจากใบงานนี้ไปแล้ว (${net} แต้ม) จึงย้อนสถานะไม่ได้`, 422)
-    }
-    throw error
-  }
-}
-
-/**
- * A delivered job's price was corrected: bring the member's points to what the
- * new total earns, as one job-linked ADJUST for the difference. The member's
- * current tier is used, the same one a re-delivery would use.
- */
-export async function relevelJobPoints(tx: Transaction, input: { jobId: string; memberId: string; totalPrice: number; userId: string; note: string }) {
+export async function syncJobPoints(tx: Transaction, input: {
+  jobId: string; memberId: string; delivered: boolean; totalPrice: number; userId: string; note: string
+}) {
   const member = await tx.member.findFirst({ where: { id: input.memberId, deletedAt: null } })
   if (!member) return
-  const delta = pointsForJob(input.totalPrice, member.tier) - await netJobPoints(tx, input.jobId)
+  const target = input.delivered ? pointsForJob(input.totalPrice, member.tier) : 0
+  const delta = target - await netJobPoints(tx, input.jobId)
   if (delta === 0) return
+  const earned = await tx.pointTransaction.findFirst({ where: { jobId: input.jobId, type: 'EARN' }, select: { id: true } })
+  const details = delta > 0 && !earned
+    ? { type: 'EARN' as const, jobId: input.jobId }
+    : { type: 'ADJUST' as const, jobId: input.jobId, createdBy: input.userId, note: input.note }
   try {
-    await changeBalance(tx, member.id, delta, { type: 'ADJUST', jobId: input.jobId, createdBy: input.userId, note: input.note })
+    await changeBalance(tx, member.id, delta, details)
   } catch (error) {
-    if (error instanceof BusinessError) {
-      throw new BusinessError(`สมาชิกใช้แต้มจากใบงานนี้ไปแล้ว จึงลดราคาไม่ได้ (ต้องถอน ${-delta} แต้ม)`, 422)
+    if (error instanceof BusinessError && delta < 0) {
+      throw new BusinessError(`สมาชิกใช้แต้มจากใบงานนี้ไปแล้ว (ต้องถอน ${-delta} แต้ม) จึงเปลี่ยนไม่ได้`, 422)
     }
     throw error
   }

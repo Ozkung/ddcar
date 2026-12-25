@@ -1,4 +1,5 @@
 import { BusinessError, type Transaction } from '@/features/shared/transactions'
+import type { JobStockStatus } from '@/features/jobs/job-status'
 
 export type Part = { stockItemId: string; quantity: number }
 
@@ -51,4 +52,51 @@ export async function applyJobStock(
       }
     }
   }
+}
+
+export function samePartList(a: Part[], b: Part[]): boolean {
+  if (a.length !== b.length) return false
+  const byId = new Map(a.map(p => [p.stockItemId, p.quantity]))
+  return b.every(p => byId.get(p.stockItemId) === p.quantity)
+}
+
+/** The actions that take one part list from one stock state to another. */
+function stepsBetween(from: JobStockStatus, to: JobStockStatus): StockAction[] {
+  if (from === to) return []
+  const steps: Record<JobStockStatus, Record<JobStockStatus, StockAction[]>> = {
+    none:     { none: [], reserved: ['reserve'], deducted: ['reserve', 'deduct'] },
+    reserved: { none: ['release'], reserved: [], deducted: ['deduct'] },
+    deducted: { none: ['restore', 'release'], reserved: ['restore'], deducted: [] },
+  }
+  return steps[from][to]
+}
+
+/**
+ * Brings the shop's stock from what a job held before an edit to what it holds
+ * after, whatever changed: the status (none ↔ reserved ↔ deducted in either
+ * direction) or the part list itself (the old list is handed back in full, the
+ * new one taken from scratch). Every quantity change is logged against the job.
+ */
+export async function reconcileJobStock(
+  tx: Transaction,
+  input: {
+    jobId: string; shopId: string; userId: string
+    from: { stockStatus: JobStockStatus; parts: Part[] }
+    to: { stockStatus: JobStockStatus; parts: Part[] }
+  },
+) {
+  const { jobId, shopId, userId, from, to } = input
+  const run = (actions: StockAction[], parts: Part[]) =>
+    actions.reduce<Promise<void>>(async (prev, action) => {
+      await prev
+      if (parts.length) await applyJobStock(tx, action, parts, shopId, jobId, userId)
+    }, Promise.resolve())
+
+  if (samePartList(from.parts, to.parts)) {
+    await run(stepsBetween(from.stockStatus, to.stockStatus), to.parts)
+  } else {
+    await run(stepsBetween(from.stockStatus, 'none'), from.parts)
+    await run(stepsBetween('none', to.stockStatus), to.parts)
+  }
+  return to.stockStatus
 }

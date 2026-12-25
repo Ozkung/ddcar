@@ -1,4 +1,4 @@
-import { canTransition, isJobStatus, JOB_STATUS, JOB_STATUSES, stockActionFor } from '@/features/jobs/job-status'
+import { canSetStatus, isClosedStatus, isJobStatus, JOB_STATUS, JOB_STATUSES, SELECTABLE_STATUSES, stockStateFor } from '@/features/jobs/job-status'
 
 describe('job-status', () => {
   it('recognizes valid statuses', () => {
@@ -7,32 +7,39 @@ describe('job-status', () => {
     expect(isJobStatus(null)).toBe(false)
   })
 
-  it('allows valid forward transitions and self-transition', () => {
-    expect(canTransition(JOB_STATUS.approved, JOB_STATUS.inProgress)).toBe(true)
-    expect(canTransition(JOB_STATUS.approved, JOB_STATUS.completed)).toBe(true)
-    expect(canTransition(JOB_STATUS.approved, JOB_STATUS.delivered)).toBe(true)
-    expect(canTransition(JOB_STATUS.approved, JOB_STATUS.cancelled)).toBe(true)
-    expect(canTransition(JOB_STATUS.inProgress, JOB_STATUS.completed)).toBe(true)
-    expect(canTransition(JOB_STATUS.completed, JOB_STATUS.delivered)).toBe(true)
-    expect(canTransition(JOB_STATUS.transferred, JOB_STATUS.inProgress)).toBe(true)
-    expect(canTransition(JOB_STATUS.approved, JOB_STATUS.approved)).toBe(true)
+  it('lets any status be set from any other, forwards or backwards', () => {
+    for (const from of JOB_STATUSES) {
+      for (const to of SELECTABLE_STATUSES) {
+        expect(canSetStatus(from, to)).toBe(true)
+      }
+    }
   })
 
-  it('rejects invalid transitions and terminal states', () => {
-    expect(canTransition(JOB_STATUS.inProgress, JOB_STATUS.approved)).toBe(false)
-    expect(canTransition(JOB_STATUS.delivered, JOB_STATUS.inProgress)).toBe(false)
-    expect(canTransition(JOB_STATUS.cancelled, JOB_STATUS.completed)).toBe(false)
-    expect(canTransition(JOB_STATUS.completed, JOB_STATUS.inProgress)).toBe(false)
-    expect(canTransition('bad', JOB_STATUS.approved)).toBe(false)
+  it('reserves "ถ่ายงานออก" for the transfer flow', () => {
+    for (const from of SELECTABLE_STATUSES) {
+      expect(canSetStatus(from, JOB_STATUS.transferred)).toBe(false)
+    }
+    // A job already transferred may stay transferred (the edit form posts the current status).
+    expect(canSetStatus(JOB_STATUS.transferred, JOB_STATUS.transferred)).toBe(true)
   })
 
-  it('computes stock action for job/stock state', () => {
-    expect(stockActionFor(JOB_STATUS.inProgress, 'none')).toBe('reserve')
-    expect(stockActionFor(JOB_STATUS.completed, 'none')).toBe('reserve')
-    expect(stockActionFor(JOB_STATUS.delivered, 'reserved')).toBe('deduct')
-    expect(stockActionFor(JOB_STATUS.cancelled, 'reserved')).toBe('release')
-    expect(stockActionFor(JOB_STATUS.approved, 'none')).toBeNull()
-    expect(stockActionFor(JOB_STATUS.delivered, 'deducted')).toBeNull()
-    expect(stockActionFor(JOB_STATUS.cancelled, 'none')).toBeNull()
+  it('rejects values that are not statuses', () => {
+    expect(canSetStatus('bad', JOB_STATUS.approved)).toBe(false)
+    expect(canSetStatus(JOB_STATUS.approved, 'bad')).toBe(false)
+  })
+
+  it('maps each status to the stock it holds', () => {
+    expect(stockStateFor(JOB_STATUS.approved)).toBe('none')
+    expect(stockStateFor(JOB_STATUS.inProgress)).toBe('reserved')
+    expect(stockStateFor(JOB_STATUS.completed)).toBe('reserved')
+    expect(stockStateFor(JOB_STATUS.delivered)).toBe('deducted')
+    expect(stockStateFor(JOB_STATUS.cancelled)).toBe('none')
+    expect(stockStateFor(JOB_STATUS.transferred)).toBe('none')
+  })
+
+  it('treats delivered and cancelled as closed', () => {
+    expect(isClosedStatus(JOB_STATUS.delivered)).toBe(true)
+    expect(isClosedStatus(JOB_STATUS.cancelled)).toBe(true)
+    expect(isClosedStatus(JOB_STATUS.completed)).toBe(false)
   })
 })

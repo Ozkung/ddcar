@@ -1,7 +1,6 @@
 import { moneyResponse } from '@/features/shared/money'
 import { NextRequest } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { isClosedStatus } from '@/features/jobs/job-status'
 import { updateJob } from '@/features/jobs/job.service'
 import { businessResponse } from '@/features/shared/http'
 import { hasPermission, PERMISSIONS } from '@/features/rbac/permissions'
@@ -9,13 +8,6 @@ import { requireApiPermission } from '@/features/rbac/rbac.service'
 import { getRootShopId } from '@/lib/shopHierarchy'
 
 /** True when the submitted parts match what the job already holds. */
-function partsUnchanged(submitted: unknown, current: { stockItemId: string; quantity: number }[]): boolean {
-  if (!Array.isArray(submitted) || submitted.length !== current.length) return false
-  const existing = new Map(current.map(p => [p.stockItemId, p.quantity]))
-  return submitted.every(part =>
-    part && typeof part.stockItemId === 'string' && existing.get(part.stockItemId) === part.quantity)
-}
-
 /* ─── GET /api/jobs/[id] ─────────────────────────────────────────────────── */
 export async function GET(
   _req: NextRequest,
@@ -80,11 +72,8 @@ export async function GET(
 }
 
 /* ─── PATCH /api/jobs/[id] ───────────────────────────────────────────────── */
-// Handles full update (edit page) and partial update (status-only).
-// Status transitions trigger stock deduction logic:
-//   อยู่ระหว่างดำเนินการ (none → reserved): soft-reserve parts
-//   ส่งมอบและเก็บเงินแล้ว (reserved → deducted): hard-deduct parts
-//   ยกเลิกรายการแล้ว (reserved → none): release soft reserve
+// Full update (edit page) or partial update (status-only). The service moves
+// stock and points to match whatever status and parts the body asks for.
 export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -138,33 +127,12 @@ export async function PATCH(
 
     const body = await req.json()
 
-    // Editing a job and moving it along its lifecycle are separate grants. Only
-    // an actual change counts: the edit form always posts the current status.
-    // On a closed job the status can only go backwards, which the full
-    // closed-edit grant covers on its own.
-    const canEditClosedFull = hasPermission(access, PERMISSIONS.JOBS_EDIT_CLOSED_FULL)
-    const statusChanges = 'status' in body && body.status !== existing.status
-    const closedReopen = isClosedStatus(existing.status) && canEditClosedFull
-    if (statusChanges && !closedReopen && !hasPermission(access, PERMISSIONS.JOBS_CHANGE_STATUS)) {
-      return moneyResponse({ error: 'ไม่มีสิทธิ์เปลี่ยนสถานะใบงาน' }, { status: 403 })
-    }
-
     if (isDestinationShop) {
-      const readonlyFields = ['date', 'time', 'customerName', 'phone', 'licensePlate', 'odometer', 'symptoms', 'notes', 'cause', 'totalPrice', 'assignedTo']
+      const readonlyFields = ['date', 'time', 'customerName', 'phone', 'licensePlate', 'odometer', 'symptoms', 'notes', 'cause', 'totalPrice', 'assignedTo', 'memberId', 'vehicleId']
       if (readonlyFields.some(field => field in body)) return moneyResponse({ error: 'ไม่สามารถแก้ไขข้อมูลใบงานต้นทาง' }, { status: 403 })
     }
-    // The edit form resubmits the existing parts even when the user did not
-    // touch them. Drop that no-op so stock-locked jobs still save, but leave a
-    // real change in place for the service to reject with an explanation
-    // instead of silently discarding it.
-    if (existing.stockStatus !== 'none' && 'parts' in body && partsUnchanged(body.parts, existing.jobParts)) {
-      delete body.parts
-    }
     const rootShopId = await getRootShopId(shopId)
-    const updated = await updateJob(id, body, shopId, userId, rootShopId, {
-      canEditClosed: canEditClosedFull || hasPermission(access, PERMISSIONS.JOBS_EDIT_CLOSED),
-      canEditClosedFull,
-    })
+    const updated = await updateJob(id, body, shopId, userId, rootShopId)
     return moneyResponse(updated)
   } catch (error) {
     return businessResponse(error)

@@ -2,30 +2,26 @@
 
 import { useState, useEffect, useCallback } from 'react'
 import {
-  Table, Input, Select, DatePicker, Button, Tag, Card, Radio,
+  Table, Input, Select, DatePicker, Button, Tag, Card,
   Space, Typography, Tooltip, Modal, Alert, message,
 } from 'antd'
 import { SearchOutlined, DownloadOutlined, EyeOutlined, EditOutlined } from '@ant-design/icons'
 import { ClipboardList } from 'lucide-react'
 import type { ColumnsType, TablePaginationConfig } from 'antd/es/table'
 import type { RangePickerProps } from 'antd/es/date-picker'
-import { JOB_STATUS, JOB_STATUSES, REVERT_TARGETS, canTransition } from '@/features/jobs/job-status'
-import { SELECTABLE_STATUSES, STATUS_COLORS, TERMINAL, type JobRow } from './report-shared'
+import { JOB_STATUS, JOB_STATUSES, SELECTABLE_STATUSES } from '@/features/jobs/job-status'
+import { STATUS_COLORS, statusEffect, type JobRow } from './report-shared'
 import JobDrawer from './JobDrawer'
 
 const { Title, Text } = Typography
 const { RangePicker } = DatePicker
 
-type CancelChoice = 'release' | 'consumed'
-
 type Props = {
-  /** jobs.change_status — forward moves, delivery and cancellation. */
-  canChangeStatus?: boolean
-  /** jobs.revert_status — reopening a closed job. */
-  canRevert?: boolean
+  /** jobs.edit_any or jobs.edit_own: the status control is shown; the API still checks ownership. */
+  canEdit?: boolean
 }
 
-export default function JobReport({ canChangeStatus = false, canRevert = false }: Props) {
+export default function JobReport({ canEdit = false }: Props) {
   const [data, setData]         = useState<JobRow[]>([])
   const [total, setTotal]       = useState(0)
   const [counts, setCounts]     = useState<Record<string, number>>({})
@@ -41,15 +37,9 @@ export default function JobReport({ canChangeStatus = false, canRevert = false }
   // filtering out of the current list; refreshed from the list when present.
   const [selectedRow, setSelectedRow] = useState<JobRow | null>(null)
   const [refreshKey, setRefreshKey] = useState(0)
-
-  const [cancelling, setCancelling] = useState<JobRow | null>(null)
-  const [cancelChoice, setCancelChoice] = useState<CancelChoice>('release')
-  const [cancelBusy, setCancelBusy] = useState(false)
-
-  const [reverting, setReverting] = useState<JobRow | null>(null)
-  const [revertTo, setRevertTo] = useState<string>(JOB_STATUS.completed)
-  const [revertReason, setRevertReason] = useState('')
-  const [revertBusy, setRevertBusy] = useState(false)
+  // The last refusal from the API, kept on screen until the next attempt or
+  // dismissed: a toast is gone before a full sentence can be read.
+  const [error, setError] = useState<string | null>(null)
 
   const buildParams = useCallback(() => {
     const p = new URLSearchParams()
@@ -73,7 +63,7 @@ export default function JobReport({ canChangeStatus = false, canRevert = false }
       setCounts(json.counts ?? {})
       setRefreshKey(k => k + 1)
     } catch {
-      message.error('โหลดข้อมูลไม่สำเร็จ')
+      setError('โหลดข้อมูลไม่สำเร็จ')
     } finally {
       setLoading(false)
     }
@@ -110,99 +100,45 @@ export default function JobReport({ canChangeStatus = false, canRevert = false }
 
   /* ── status changes: one dispatcher for the row dropdown and the drawer ── */
 
-  const applyStatus = async (id: string, newStatus: string, extra: Record<string, unknown> = {}) => {
-    const res = await fetch(`/api/jobs/${id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: newStatus, ...extra }),
-    })
-    if (!res.ok) {
-      // The service explains why (stock short, VIN missing, bad transition).
-      const body = await res.json().catch(() => ({}))
-      throw new Error(body.error || 'อัปเดตสถานะไม่สำเร็จ')
-    }
-  }
-
-  const runStatus = async (id: string, newStatus: string, extra?: Record<string, unknown>) => {
+  const applyStatus = async (job: JobRow, target: string) => {
+    setError(null)
     try {
-      await applyStatus(id, newStatus, extra)
-      message.success('อัปเดตสถานะเรียบร้อย')
+      const res = await fetch(`/api/jobs/${job.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: target }),
+      })
+      if (!res.ok) {
+        // The service explains the one thing it still refuses: stock short, points spent.
+        const body = await res.json().catch(() => ({}))
+        throw new Error(body.error || 'อัปเดตสถานะไม่สำเร็จ')
+      }
+      message.success(`${job.jobNo}: ${target}`)
     } catch (err) {
-      message.error(err instanceof Error ? err.message : 'อัปเดตสถานะไม่สำเร็จ', 6)
+      setError(`${job.jobNo}: ${err instanceof Error ? err.message : 'อัปเดตสถานะไม่สำเร็จ'}`)
     } finally {
       fetchData()
     }
   }
 
+  // Moves that touch stock or points get one confirmation saying what will
+  // happen; everything else applies at once.
   const requestStatus = (job: JobRow, target: string) => {
     if (target === job.status) return
-    if (target === JOB_STATUS.cancelled) {
-      if (job.jobParts.length === 0) {
-        Modal.confirm({
-          title: `ยกเลิกใบงาน ${job.jobNo}?`,
-          content: 'ใบงานนี้ไม่มีอะไหล่ จะถูกล็อกถาวรหลังยกเลิก',
-          okText: 'ยกเลิกใบงาน', cancelText: 'กลับ', okButtonProps: { danger: true },
-          onOk: () => runStatus(job.id, JOB_STATUS.cancelled, { partsConsumed: false }),
-        })
-        return
-      }
-      setCancelChoice('release')
-      setCancelling(job)
-      return
-    }
-    if (target === JOB_STATUS.delivered) {
-      Modal.confirm({
-        title: 'ยืนยันส่งมอบและเก็บเงิน?',
-        content: 'จะตัดสต็อกอะไหล่จริง สะสมแต้มให้สมาชิก และล็อกใบงาน',
-        okText: 'ส่งมอบ', cancelText: 'กลับ',
-        onOk: () => runStatus(job.id, JOB_STATUS.delivered),
-      })
-      return
-    }
-    void runStatus(job.id, target)
+    const effect = statusEffect(job.status, target, job.jobParts.length > 0)
+    if (!effect) { void applyStatus(job, target); return }
+    Modal.confirm({
+      title: `${job.jobNo} → ${target}`,
+      content: effect,
+      okText: 'ยืนยัน', cancelText: 'กลับ',
+      okButtonProps: { danger: target === JOB_STATUS.cancelled },
+      onOk: () => applyStatus(job, target),
+    })
   }
 
-  const submitCancel = async () => {
-    if (!cancelling) return
-    setCancelBusy(true)
-    try {
-      await applyStatus(cancelling.id, JOB_STATUS.cancelled, { partsConsumed: cancelChoice === 'consumed' })
-      message.success(cancelChoice === 'consumed' ? 'ยกเลิกใบงานและหักอะไหล่จากคลังแล้ว' : 'ยกเลิกใบงานและคืนอะไหล่เข้าคลังแล้ว')
-      setCancelling(null)
-      fetchData()
-    } catch (err) {
-      message.error(err instanceof Error ? err.message : 'ยกเลิกใบงานไม่สำเร็จ', 6)
-    } finally {
-      setCancelBusy(false)
-    }
-  }
-
-  const requestRevert = (job: JobRow) => {
-    setReverting(job)
-    setRevertTo(JOB_STATUS.completed)
-    setRevertReason('')
-  }
-
-  const submitRevert = async () => {
-    if (!reverting) return
-    setRevertBusy(true)
-    try {
-      const res = await fetch(`/api/jobs/${reverting.id}/revert`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ toStatus: revertTo, reason: revertReason }),
-      })
-      const body = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(body.error || 'ย้อนสถานะไม่สำเร็จ')
-      message.success('ย้อนสถานะเรียบร้อย')
-      setReverting(null)
-      fetchData()
-    } catch (err) {
-      message.error(err instanceof Error ? err.message : 'ย้อนสถานะไม่สำเร็จ', 6)
-    } finally {
-      setRevertBusy(false)
-    }
-  }
+  const statusOptions = (current: string) =>
+    (SELECTABLE_STATUSES.includes(current as typeof SELECTABLE_STATUSES[number]) ? SELECTABLE_STATUSES : [current, ...SELECTABLE_STATUSES])
+      .map(st => ({ label: <Tag color={STATUS_COLORS[st] ?? 'default'} style={{ margin: 0 }}>{st}</Tag>, value: st }))
 
   /* ── table ─────────────────────────────────────────────────────────────── */
 
@@ -243,12 +179,7 @@ export default function JobReport({ canChangeStatus = false, canRevert = false }
       key: 'status',
       width: 230,
       render: (s: string, record: JobRow) => {
-        // Only a holder of jobs.change_status gets a control; everyone else, and
-        // every closed row, sees the state as a tag and goes through the drawer.
-        if (!canChangeStatus || TERMINAL.has(s)) {
-          return <Tag color={STATUS_COLORS[s] ?? 'default'} style={{ margin: 0 }}>{s}</Tag>
-        }
-        const targets = SELECTABLE_STATUSES.includes(s) ? SELECTABLE_STATUSES : [s, ...SELECTABLE_STATUSES]
+        if (!canEdit) return <Tag color={STATUS_COLORS[s] ?? 'default'} style={{ margin: 0 }}>{s}</Tag>
         return (
           <div onClick={stop}>
             <Select
@@ -256,12 +187,7 @@ export default function JobReport({ canChangeStatus = false, canRevert = false }
               size="small"
               style={{ width: '100%' }}
               onChange={(target) => requestStatus(record, target)}
-              options={targets.map(st => ({
-                label: <Tag color={STATUS_COLORS[st] ?? 'default'} style={{ margin: 0 }}>{st}</Tag>,
-                value: st,
-                // Greyed out rather than hidden so the whole ladder stays visible.
-                disabled: st !== s && !canTransition(s, st),
-              }))}
+              options={statusOptions(s)}
             />
           </div>
         )
@@ -332,8 +258,12 @@ export default function JobReport({ canChangeStatus = false, canRevert = false }
           <Button onClick={() => changeStatus(undefined)}>ล้างตัวกรองสถานะ</Button>
         )}
         <Button icon={<DownloadOutlined />} onClick={handleExport}>ส่งออก CSV</Button>
-        <Text type="secondary" style={{ fontSize: 12 }}>คลิกที่แถวเพื่อดูรายละเอียดและเปลี่ยนสถานะ</Text>
+        <Text type="secondary" style={{ fontSize: 12 }}>คลิกที่แถวเพื่อดูรายละเอียด · เปลี่ยนสถานะได้จากช่องสถานะ</Text>
       </Space>
+
+      {error && (
+        <Alert type="error" showIcon closable message={error} onClose={() => setError(null)} style={{ marginBottom: 12 }} />
+      )}
 
       <Table
         columns={columns}
@@ -358,105 +288,11 @@ export default function JobReport({ canChangeStatus = false, canRevert = false }
         job={selected}
         open={selectedRow !== null}
         onClose={() => setSelectedRow(null)}
-        canChangeStatus={canChangeStatus}
-        canRevert={canRevert}
+        canEdit={canEdit}
         refreshKey={refreshKey}
+        error={error}
         onRequestStatus={requestStatus}
-        onRequestRevert={requestRevert}
       />
-
-      {/* Cancel with parts: did they go onto the car? */}
-      <Modal
-        open={cancelling !== null}
-        title={cancelling ? `ยกเลิกใบงาน ${cancelling.jobNo}` : ''}
-        onCancel={() => setCancelling(null)}
-        onOk={submitCancel}
-        okText="ยกเลิกใบงาน"
-        cancelText="กลับ"
-        okButtonProps={{ danger: true }}
-        confirmLoading={cancelBusy}
-        destroyOnHidden
-      >
-        {cancelling && (
-          <Space direction="vertical" size={12} style={{ width: '100%' }}>
-            <div>
-              <Text strong>ใบงานนี้มีอะไหล่ {cancelling.jobParts.length} รายการ</Text>
-              <div style={{ marginTop: 4, color: 'var(--muted, #888)', fontSize: 13 }}>
-                {cancelling.jobParts.map(p => (
-                  <div key={p.stockItemId}>{p.stockItem.name} × {p.quantity} {p.stockItem.unit}</div>
-                ))}
-              </div>
-            </div>
-            <Text strong>อะไหล่ถูกใช้งานไปแล้วหรือยัง?</Text>
-            <Radio.Group value={cancelChoice} onChange={e => setCancelChoice(e.target.value as CancelChoice)}>
-              <Space direction="vertical">
-                <Radio value="release">
-                  <Text strong>ยังไม่ได้ใช้</Text> — คืนอะไหล่เข้าคลัง ยอดจองถูกปล่อย
-                </Radio>
-                <Radio value="consumed">
-                  <Text strong>ใช้ไปแล้ว</Text> — หักออกจากคลังทันที (บันทึกใน log สต็อก)
-                </Radio>
-              </Space>
-            </Radio.Group>
-            <Alert
-              type={cancelChoice === 'consumed' ? 'warning' : 'info'}
-              showIcon
-              message={cancelChoice === 'consumed'
-                ? 'สต็อกจะลดลงเท่าจำนวนในใบงาน และใบงานจะถูกล็อก ถ้าย้อนสถานะภายหลังระบบจะคืนของให้'
-                : 'ไม่มีการเปลี่ยนแปลงยอดคงเหลือ ใบงานจะถูกล็อกหลังยกเลิก'}
-            />
-          </Space>
-        )}
-      </Modal>
-
-      {/* Revert a closed job: reason required */}
-      <Modal
-        open={reverting !== null}
-        title={reverting ? `ย้อนสถานะใบงาน ${reverting.jobNo}` : ''}
-        onCancel={() => setReverting(null)}
-        onOk={submitRevert}
-        okText="ย้อนสถานะ"
-        cancelText="กลับ"
-        okButtonProps={{ danger: true, disabled: !revertReason.trim() }}
-        confirmLoading={revertBusy}
-        destroyOnHidden
-      >
-        {reverting && (
-          <Space direction="vertical" size={12} style={{ width: '100%' }}>
-            <Alert
-              type="warning" showIcon
-              message={reverting.status === JOB_STATUS.delivered ? 'ใบงานนี้ส่งมอบและเก็บเงินแล้ว' : 'ใบงานนี้ถูกยกเลิกแล้ว'}
-              description={reverting.status === JOB_STATUS.delivered
-                ? 'ระบบจะคืนอะไหล่ที่ตัดไปกลับเข้าคลัง และถอนแต้มที่ให้สมาชิกไปแล้ว (บันทึกเป็นรายการติดลบ ไม่ลบประวัติ) ถ้าสมาชิกใช้แต้มนั้นไปแล้วจะย้อนไม่ได้'
-                : reverting.stockStatus === 'deducted'
-                  ? 'อะไหล่ที่หักไปตอนยกเลิกจะถูกคืนเข้าคลัง แล้วจองใหม่ตามสถานะปลายทาง'
-                  : 'ระบบจะจองอะไหล่ของใบงานนี้ใหม่ตามสถานะปลายทาง ถ้าของในคลังไม่พอจะย้อนไม่ได้'}
-            />
-            <div>
-              <Text strong>ย้อนกลับไปที่</Text>
-              <Select
-                style={{ width: '100%', marginTop: 4 }}
-                value={revertTo}
-                onChange={setRevertTo}
-                options={REVERT_TARGETS.map(st => ({
-                  label: <Tag color={STATUS_COLORS[st] ?? 'default'} style={{ margin: 0 }}>{st}</Tag>,
-                  value: st,
-                }))}
-              />
-            </div>
-            <div>
-              <Text strong>เหตุผล <Text type="danger">*</Text></Text>
-              <Input.TextArea
-                rows={3} maxLength={500} showCount
-                style={{ marginTop: 4 }}
-                value={revertReason}
-                onChange={e => setRevertReason(e.target.value)}
-                placeholder="เช่น กดส่งมอบผิดใบ / ลูกค้ายังไม่ได้ชำระเงิน"
-              />
-            </div>
-          </Space>
-        )}
-      </Modal>
     </div>
   )
 }
