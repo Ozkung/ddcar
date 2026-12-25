@@ -119,6 +119,33 @@ integration('job, stock and loyalty transactions (PostgreSQL)', () => {
     }
   })
 
+  it('moves a pre-register job with no vehicle along its lifecycle without a VIN', async () => {
+    // Created straight in the table, as every job was before the vehicle
+    // register existed: no member, no vehicle, a price, an open status.
+    const legacy = await prisma.job.create({ data: {
+      jobNo: `LEGACY-${randomUUID().slice(0, 8)}`, shopId: fixture.shopId, createdBy: fixture.staffId,
+      date: fixture.date, time: '09:00', customerName: '', phone: '', licensePlate: '', odometer: 0, symptoms: [],
+      cause: 'Old job', totalPrice: 222, status: status.approved,
+    } })
+    try {
+      const inProgress = await jobs.updateJob(legacy.id, { status: status.inProgress }, fixture.shopId, fixture.staffId, fixture.shopId)
+      expect(inProgress.status).toBe(status.inProgress)
+      // Filling in the customer and the plate is text on the job, not a vehicle link.
+      const filled = await jobs.updateJob(legacy.id, { customerName: 'Late customer', phone: '0800000000', licensePlate: 'กข 9999' }, fixture.shopId, fixture.staffId, fixture.shopId)
+      expect(filled.licensePlate).toBe('กข 9999')
+      expect(filled.vehicleId).toBeNull()
+      // Naming a member does bring the gate back: that member has no VIN-ready vehicle on this plate.
+      await expect(jobs.updateJob(legacy.id, { memberId: fixture.memberId }, fixture.shopId, fixture.staffId, fixture.shopId))
+        .rejects.toThrow('VIN')
+      const delivered = await jobs.updateJob(legacy.id, { status: status.delivered }, fixture.shopId, fixture.staffId, fixture.shopId)
+      expect(delivered.status).toBe(status.delivered)
+      expect(delivered.vehicleId).toBeNull()
+    } finally {
+      await prisma.crmActivity.deleteMany({ where: { jobId: legacy.id } })
+      await prisma.job.delete({ where: { id: legacy.id } })
+    }
+  })
+
   it('lets a closed job take text-only corrections with the right permission', async () => {
     const job = await jobs.createJob(input(), fixture.shopId, fixture.staffId, fixture.shopId)
     await jobs.updateJob(job.id, { status: status.delivered }, fixture.shopId, fixture.staffId, fixture.shopId)

@@ -286,7 +286,19 @@ export function updateJob(id: string, input: JobFields, shopId: string, userId: 
     const nextMemberId = input.memberId !== undefined ? input.memberId : job.memberId
     const nextStatus = input.status ?? job.status
     const nextTotal = input.totalPrice ?? Number(job.totalPrice)
-    const vinRelevantChange = input.vin !== undefined || input.vehicleId !== undefined || input.licensePlate !== undefined || input.memberId !== undefined || input.status !== undefined || input.totalPrice !== undefined
+    // Jobs from before the vehicle register carry no vehicle, and nothing in the
+    // edit form can give them one; demanding a VIN to move such a job along its
+    // lifecycle would strand it. The gate therefore holds once the job has a
+    // vehicle (it must stay VIN-ready for priced states), or when the caller
+    // links one now via a member, a vehicle or a VIN.
+    const linksVehicle = Boolean(input.vin)
+      || (input.vehicleId !== undefined && input.vehicleId !== null && input.vehicleId !== job.vehicleId)
+      || (input.memberId !== undefined && input.memberId !== null && input.memberId !== job.memberId)
+    const touchesLinkedVehicle = job.vehicleId !== null && (
+      input.vehicleId !== undefined || input.memberId !== undefined || input.licensePlate !== undefined
+      || input.status !== undefined || input.totalPrice !== undefined
+    )
+    const vinRelevantChange = linksVehicle || touchesLinkedVehicle
     // A vehicle resolved here is written to the job even when the caller did not
     // name one, so keep it in a local rather than mutating the caller's input.
     let linkedVehicleId: string | undefined

@@ -128,7 +128,7 @@ export default function JobReport({ canChangeStatus = false, canRevert = false }
       await applyStatus(id, newStatus, extra)
       message.success('อัปเดตสถานะเรียบร้อย')
     } catch (err) {
-      message.error(err instanceof Error ? err.message : 'อัปเดตสถานะไม่สำเร็จ')
+      message.error(err instanceof Error ? err.message : 'อัปเดตสถานะไม่สำเร็จ', 6)
     } finally {
       fetchData()
     }
@@ -171,7 +171,7 @@ export default function JobReport({ canChangeStatus = false, canRevert = false }
       setCancelling(null)
       fetchData()
     } catch (err) {
-      message.error(err instanceof Error ? err.message : 'ยกเลิกใบงานไม่สำเร็จ')
+      message.error(err instanceof Error ? err.message : 'ยกเลิกใบงานไม่สำเร็จ', 6)
     } finally {
       setCancelBusy(false)
     }
@@ -198,7 +198,7 @@ export default function JobReport({ canChangeStatus = false, canRevert = false }
       setReverting(null)
       fetchData()
     } catch (err) {
-      message.error(err instanceof Error ? err.message : 'ย้อนสถานะไม่สำเร็จ')
+      message.error(err instanceof Error ? err.message : 'ย้อนสถานะไม่สำเร็จ', 6)
     } finally {
       setRevertBusy(false)
     }
