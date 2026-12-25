@@ -149,19 +149,6 @@ export default function JobSheet({ job }: { job: JobSheetData }) {
         </div>
       </div>
 
-      <div className={styles.signatures}>
-        <div className={styles.signature}>
-          <div className={styles.signLine} />
-          <div className={styles.signLabel}>ช่างผู้รับงาน</div>
-          <div className={styles.signDate}>วันที่ ______ / ______ / ________</div>
-        </div>
-        <div className={styles.signature}>
-          <div className={styles.signLine} />
-          <div className={styles.signLabel}>ลูกค้า / ผู้รับรถ</div>
-          <div className={styles.signDate}>วันที่ ______ / ______ / ________</div>
-        </div>
-      </div>
-
       <footer className={styles.foot}>
         <span>บันทึกในระบบเมื่อ {TH_DATETIME.format(new Date(job.createdAt))} น.</span>
         <span>เอกสารออกจากระบบ ddreport · ใบงานเลขที่ {job.jobNo}</span>

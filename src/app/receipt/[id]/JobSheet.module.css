@@ -203,34 +203,8 @@
   color: var(--muted);
 }
 
-.signatures {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 32px;
-  margin-top: 36px;
-}
-
-.signature {
-  text-align: center;
-}
-
-.signLine {
-  border-bottom: 1px solid var(--rule-strong);
-  height: 36px;
-  margin: 0 16px 6px;
-}
-
-.signLabel {
-  font-weight: 600;
-}
-
-.signDate {
-  color: var(--muted);
-  font-size: 12px;
-}
-
 .foot {
-  margin-top: 20px;
+  margin-top: 28px;
   padding-top: 8px;
   border-top: 1px solid var(--rule);
   display: flex;
@@ -253,8 +227,7 @@
     text-align: left;
   }
 
-  .grid2,
-  .signatures {
+  .grid2 {
     grid-template-columns: 1fr;
   }
 }
@@ -274,8 +247,7 @@
     text-align: right;
   }
 
-  .grid2,
-  .signatures {
+  .grid2 {
     grid-template-columns: 1fr 1fr;
   }
 
@@ -283,9 +255,5 @@
     background: var(--fill) !important;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
-  }
-
-  .signatures {
-    break-inside: avoid;
   }
 }
