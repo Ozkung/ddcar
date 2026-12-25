@@ -28,7 +28,7 @@ describe('CLOSED_JOB_EDITABLE_FIELDS', () => {
   })
 
   it.each([
-    'totalPrice', 'status', 'parts', 'date', 'time', 'assignedTo', 'memberId', 'vehicleId', 'vin',
+    'totalPrice', 'status', 'parts', 'date', 'time', 'assignedTo', 'memberId', 'vehicleId', 'vin', 'partsConsumed',
   ])('never includes %s', field => {
     expect(CLOSED_JOB_EDITABLE_FIELDS as readonly string[]).not.toContain(field)
   })

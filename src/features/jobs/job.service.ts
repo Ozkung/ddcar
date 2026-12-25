@@ -11,6 +11,8 @@ type JobFields = {
   date?: string; time?: string; customerName?: string; phone?: string; licensePlate?: string; vin?: string | null
   odometer?: number; symptoms?: string[]; notes?: string | null; cause?: string
   totalPrice?: number; status?: string; assignedTo?: string | null; memberId?: string | null; vehicleId?: string | null; parts?: unknown
+  /** With status = cancelled: the parts were already fitted, so deduct them rather than release the reservation. */
+  partsConsumed?: boolean
 }
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
@@ -53,6 +55,7 @@ function validateFields(input: JobFields) {
     throw new BusinessError('ราคารวมไม่ถูกต้อง (ทศนิยมไม่เกิน 2 ตำแหน่ง)')
   }
   if (input.odometer !== undefined && (!Number.isSafeInteger(input.odometer) || input.odometer < 0)) throw new BusinessError('เลขไมล์ไม่ถูกต้อง')
+  if (input.partsConsumed !== undefined && typeof input.partsConsumed !== 'boolean') throw new BusinessError('ค่า partsConsumed ไม่ถูกต้อง')
 }
 
 const PRICED_STATUSES = new Set<string>([JOB_STATUS.approved, JOB_STATUS.inProgress, JOB_STATUS.completed, JOB_STATUS.delivered])
@@ -223,14 +226,29 @@ export function updateJob(id: string, input: JobFields, shopId: string, userId: 
     const status = input.status ?? job.status
     let stockStatus = job.stockStatus
     const jobParts = (parts ?? job.jobParts).filter(p => p.quantity > 0)
-    if (status === JOB_STATUS.delivered && stockStatus === 'none' && jobParts.length) {
+    // Cancelling after the parts went onto the car: the shop still loses them,
+    // so deduct instead of handing the reservation back.
+    const consumedOnCancel = status === JOB_STATUS.cancelled && input.partsConsumed === true && jobParts.length > 0
+    if ((status === JOB_STATUS.delivered || consumedOnCancel) && stockStatus === 'none' && jobParts.length) {
       await applyJobStock(tx, 'reserve', jobParts, shopId, id, userId)
       stockStatus = 'reserved'
     }
-    const action = stockActionFor(status, stockStatus)
+    const action = consumedOnCancel
+      ? (stockStatus === 'reserved' ? 'deduct' as const : null)
+      : stockActionFor(status, stockStatus)
     if (action) {
-      await applyJobStock(tx, action, jobParts, shopId, id, userId)
+      await applyJobStock(tx, action, jobParts, shopId, id, userId, consumedOnCancel ? 'cancel' : 'job')
       Object.assign(data, { stockStatus: action === 'reserve' ? 'reserved' : action === 'deduct' ? 'deducted' : 'none' })
+    }
+    if (input.status !== undefined && input.status !== job.status) {
+      await tx.crmActivity.create({ data: {
+        rootShopId, jobId: id, memberId: job.memberId, type: 'STATUS_CHANGE', createdBy: userId,
+        body: consumedOnCancel ? 'ยกเลิกใบงาน — อะไหล่ถูกใช้แล้ว หักจากคลัง' : null,
+        meta: {
+          kind: 'TRANSITION', from: job.status, to: input.status,
+          ...(status === JOB_STATUS.cancelled && jobParts.length ? { partsConsumed: Boolean(input.partsConsumed) } : {}),
+        },
+      } })
     }
     if (status === JOB_STATUS.delivered) {
       await earnJobPoints(tx, { id, memberId: (input.memberId !== undefined ? input.memberId : job.memberId), totalPrice: input.totalPrice ?? Number(job.totalPrice) })
@@ -270,12 +288,14 @@ export async function revertJobStatus(
     const from = job.status
     let stockStatus = job.stockStatus
 
-    if (from === JOB_STATUS.delivered) {
-      if (stockStatus === 'deducted' && parts.length) {
-        await applyJobStock(tx, 'restore', parts, shopId, id, userId, 'revert')
-        stockStatus = 'reserved'
-      }
-      if (job.memberId) await reverseJobPoints(tx, { jobId: id, memberId: job.memberId, userId, reason })
+    // Whatever closed the job may have deducted stock: a delivery always does, and
+    // a cancellation does when the parts were marked as consumed. Bring it back.
+    if (stockStatus === 'deducted' && parts.length) {
+      await applyJobStock(tx, 'restore', parts, shopId, id, userId, 'revert')
+      stockStatus = 'reserved'
+    }
+    if (from === JOB_STATUS.delivered && job.memberId) {
+      await reverseJobPoints(tx, { jobId: id, memberId: job.memberId, userId, reason })
     }
 
     // Line the reservation up with what the target state would hold.

@@ -12,6 +12,7 @@ export const PERMISSIONS = {
   JOBS_EDIT_ANY: 'jobs.edit_any',
   JOBS_EDIT_CLOSED: 'jobs.edit_closed',
   JOBS_REVERT_STATUS: 'jobs.revert_status',
+  JOBS_CHANGE_STATUS: 'jobs.change_status',
   JOBS_TRANSFER: 'jobs.transfer',
   JOBS_INCOMING_VIEW: 'jobs.incoming.view',
   JOBS_INCOMING_MANAGE: 'jobs.incoming.manage',

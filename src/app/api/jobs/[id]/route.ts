@@ -1,5 +1,5 @@
 import { moneyResponse } from '@/features/shared/money'
-import { NextRequest, NextResponse } from 'next/server'
+import { NextRequest } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { updateJob } from '@/features/jobs/job.service'
 import { businessResponse } from '@/features/shared/http'
@@ -53,7 +53,25 @@ export async function GET(
     })
     if (!job) return moneyResponse({ error: 'ไม่พบข้อมูล' }, { status: 404 })
 
-    return moneyResponse(job)
+    // Status history. CrmActivity.createdBy is a bare user id, so resolve names
+    // here rather than leaking ids to the client.
+    const rows = await prisma.crmActivity.findMany({
+      where: { jobId: id, type: 'STATUS_CHANGE', deletedAt: null },
+      orderBy: { createdAt: 'desc' },
+      take: 30,
+      select: { id: true, createdAt: true, body: true, meta: true, createdBy: true },
+    })
+    const actorIds = [...new Set(rows.map(r => r.createdBy).filter((v): v is string => Boolean(v)))]
+    const actors = actorIds.length
+      ? await prisma.user.findMany({ where: { id: { in: actorIds } }, select: { id: true, name: true } })
+      : []
+    const nameOf = new Map(actors.map(a => [a.id, a.name]))
+    const activities = rows.map(r => ({
+      id: r.id, createdAt: r.createdAt, body: r.body, meta: r.meta,
+      actorName: r.createdBy ? nameOf.get(r.createdBy) ?? 'ไม่ทราบชื่อ' : 'ระบบ',
+    }))
+
+    return moneyResponse({ ...job, activities })
   } catch (err) {
     console.error('[GET /api/jobs/[id]]', err)
     return moneyResponse({ error: 'เกิดข้อผิดพลาดในระบบ' }, { status: 500 })
@@ -118,6 +136,12 @@ export async function PATCH(
     }
 
     const body = await req.json()
+
+    // Editing a job and moving it along its lifecycle are separate grants. Only
+    // an actual change counts: the edit form always posts the current status.
+    if ('status' in body && body.status !== existing.status && !hasPermission(access, PERMISSIONS.JOBS_CHANGE_STATUS)) {
+      return moneyResponse({ error: 'ไม่มีสิทธิ์เปลี่ยนสถานะใบงาน' }, { status: 403 })
+    }
 
     if (isDestinationShop) {
       const readonlyFields = ['date', 'time', 'customerName', 'phone', 'licensePlate', 'odometer', 'symptoms', 'notes', 'cause', 'totalPrice', 'assignedTo']

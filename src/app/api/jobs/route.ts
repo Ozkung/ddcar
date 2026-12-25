@@ -1,5 +1,5 @@
 import { moneyResponse } from '@/features/shared/money'
-import { NextRequest, NextResponse } from 'next/server'
+import { NextRequest } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { createJob } from '@/features/jobs/job.service'
 import { businessResponse } from '@/features/shared/http'
@@ -61,6 +61,12 @@ export async function GET(request: NextRequest) {
         orderBy: { createdAt: 'desc' },
         include: {
           images: { select: { id: true, filename: true } },
+          // The cancel flow asks whether the parts were used; it needs to know
+          // there are any without a second round-trip.
+          jobParts: {
+            where: { quantity: { gt: 0 } },
+            select: { stockItemId: true, quantity: true, stockItem: { select: { name: true, unit: true } } },
+          },
           transfer: {
             select: {
               status: true,
@@ -73,7 +79,15 @@ export async function GET(request: NextRequest) {
       prisma.job.count({ where }),
     ])
 
-    return moneyResponse({ data, total, page, pageSize })
+    // Per-status totals for the summary tiles, under the same search and date
+    // filters but not the status filter, so the tiles stay comparable while one
+    // of them is selected.
+    const whereForCounts = { ...where }
+    delete whereForCounts.status
+    const grouped = await prisma.job.groupBy({ by: ['status'], where: whereForCounts, _count: { _all: true } })
+    const counts = Object.fromEntries(grouped.map(g => [g.status, g._count._all]))
+
+    return moneyResponse({ data, total, page, pageSize, counts })
   } catch (err) {
     console.error('[GET /api/jobs]', err)
     return moneyResponse({ error: 'เกิดข้อผิดพลาดในระบบ' }, { status: 500 })

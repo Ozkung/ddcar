@@ -162,7 +162,10 @@ integration('job, stock and loyalty transactions (PostgreSQL)', () => {
     // The original EARN is kept; the reversal sits beside it.
     expect(await prisma.pointTransaction.count({ where: { jobId: job.id, type: 'EARN' } })).toBe(1)
     expect(await prisma.pointTransaction.count({ where: { jobId: job.id, type: 'ADJUST' } })).toBe(1)
-    expect(await prisma.crmActivity.count({ where: { jobId: job.id, type: 'STATUS_CHANGE' } })).toBe(1)
+    // Two audit rows: the delivery itself (TRANSITION) and the revert.
+    const audit = await prisma.crmActivity.findMany({ where: { jobId: job.id, type: 'STATUS_CHANGE' }, orderBy: { createdAt: 'asc' } })
+    expect(audit.map(a => (a.meta as { kind: string }).kind)).toEqual(['TRANSITION', 'REVERT'])
+    expect((audit[1]!.meta as { from: string; to: string })).toMatchObject({ from: status.delivered, to: status.completed })
 
     // Delivering again must award again, exactly once more.
     await jobs.updateJob(job.id, { status: status.delivered }, fixture.shopId, fixture.staffId, fixture.shopId)
@@ -190,6 +193,48 @@ integration('job, stock and loyalty transactions (PostgreSQL)', () => {
     // An open job cannot be "reverted": that is what PATCH is for.
     await expect(jobs.revertJobStatus(job.id, { toStatus: status.approved, reason: 'x' }, fixture.shopId, fixture.staffId, fixture.shopId))
       .rejects.toThrow('เฉพาะใบงานที่ส่งมอบหรือยกเลิก')
+  })
+
+  it('cancelling with consumed parts deducts stock, and a revert brings it back', async () => {
+    const job = await jobs.createJob({ ...input(), status: status.inProgress }, fixture.shopId, fixture.staffId, fixture.shopId)
+    let item = await prisma.stockItem.findUniqueOrThrow({ where: { id: fixture.itemId } })
+    expect([item.quantity, item.reserved]).toEqual([5, 2])
+
+    const cancelled = await jobs.updateJob(job.id, { status: status.cancelled, partsConsumed: true }, fixture.shopId, fixture.staffId, fixture.shopId)
+    expect(cancelled.stockStatus).toBe('deducted')
+    item = await prisma.stockItem.findUniqueOrThrow({ where: { id: fixture.itemId } })
+    expect([item.quantity, item.reserved]).toEqual([3, 0])
+    expect(await prisma.stockAdjustLog.count({ where: { stockItemId: fixture.itemId, reason: `cancel:${job.id}` } })).toBe(1)
+
+    const reverted = await jobs.revertJobStatus(job.id, { toStatus: status.inProgress, reason: 'ถอดอะไหล่คืนแล้ว' }, fixture.shopId, fixture.staffId, fixture.shopId)
+    expect(reverted.stockStatus).toBe('reserved')
+    item = await prisma.stockItem.findUniqueOrThrow({ where: { id: fixture.itemId } })
+    expect([item.quantity, item.reserved]).toEqual([5, 2])
+  })
+
+  it('cancelling an approved job with consumed parts reserves and deducts in one step', async () => {
+    const job = await jobs.createJob(input(), fixture.shopId, fixture.staffId, fixture.shopId) // approved: nothing reserved yet
+    await jobs.updateJob(job.id, { status: status.cancelled, partsConsumed: true }, fixture.shopId, fixture.staffId, fixture.shopId)
+    const item = await prisma.stockItem.findUniqueOrThrow({ where: { id: fixture.itemId } })
+    expect([item.quantity, item.reserved]).toEqual([3, 0])
+  })
+
+  it('cancelling without consumed parts still releases the reservation', async () => {
+    const job = await jobs.createJob({ ...input(), status: status.inProgress }, fixture.shopId, fixture.staffId, fixture.shopId)
+    const cancelled = await jobs.updateJob(job.id, { status: status.cancelled, partsConsumed: false }, fixture.shopId, fixture.staffId, fixture.shopId)
+    expect(cancelled.stockStatus).toBe('none')
+    const item = await prisma.stockItem.findUniqueOrThrow({ where: { id: fixture.itemId } })
+    expect([item.quantity, item.reserved]).toEqual([5, 0])
+  })
+
+  it('writes every status change to the job activity log', async () => {
+    const job = await jobs.createJob(input(), fixture.shopId, fixture.staffId, fixture.shopId)
+    await jobs.updateJob(job.id, { status: status.inProgress }, fixture.shopId, fixture.staffId, fixture.shopId)
+    await jobs.updateJob(job.id, { customerName: 'เปลี่ยนชื่อเฉย ๆ' }, fixture.shopId, fixture.staffId, fixture.shopId)
+    await jobs.updateJob(job.id, { status: status.completed }, fixture.shopId, fixture.staffId, fixture.shopId)
+    const log = await prisma.crmActivity.findMany({ where: { jobId: job.id, type: 'STATUS_CHANGE' }, orderBy: { createdAt: 'asc' } })
+    expect(log.map(l => (l.meta as { from: string; to: string }).to)).toEqual([status.inProgress, status.completed])
+    expect(log.every(l => l.createdBy === fixture.staffId)).toBe(true)
   })
 
   it('releases source reservations when a transferred job is accepted', async () => {
