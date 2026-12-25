@@ -1,17 +1,19 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useMemo } from 'react'
 import {
   Table, Input, Select, DatePicker, Button, Tag, Card, Radio,
   Space, Typography, Tooltip, Modal, Alert, message,
 } from 'antd'
-import { SearchOutlined, DownloadOutlined, EyeOutlined, EditOutlined } from '@ant-design/icons'
+import { SearchOutlined, DownloadOutlined, EyeOutlined, EditOutlined, ReloadOutlined } from '@ant-design/icons'
 import { ClipboardList } from 'lucide-react'
 import type { ColumnsType, TablePaginationConfig } from 'antd/es/table'
 import type { RangePickerProps } from 'antd/es/date-picker'
 import { JOB_STATUS, JOB_STATUSES, REVERT_TARGETS, canTransition } from '@/features/jobs/job-status'
 import { SELECTABLE_STATUSES, STATUS_COLORS, TERMINAL, type JobRow } from './report-shared'
 import JobDrawer from './JobDrawer'
+import { invalidateJobs, useJobList } from '../jobs.store'
+import { invalidateStock } from '@/features/shared/reference.store'
 
 const { Title, Text } = Typography
 const { RangePicker } = DatePicker
@@ -26,10 +28,6 @@ type Props = {
 }
 
 export default function JobReport({ canChangeStatus = false, canRevert = false }: Props) {
-  const [data, setData]         = useState<JobRow[]>([])
-  const [total, setTotal]       = useState(0)
-  const [counts, setCounts]     = useState<Record<string, number>>({})
-  const [loading, setLoading]   = useState(false)
   const [search, setSearch]     = useState('')
   const [status, setStatus]     = useState<string | undefined>()
   const [dateFrom, setDateFrom] = useState('')
@@ -40,7 +38,6 @@ export default function JobReport({ canChangeStatus = false, canRevert = false }
   // The row the drawer shows, kept in state so it survives the row paging or
   // filtering out of the current list; refreshed from the list when present.
   const [selectedRow, setSelectedRow] = useState<JobRow | null>(null)
-  const [refreshKey, setRefreshKey] = useState(0)
 
   const [cancelling, setCancelling] = useState<JobRow | null>(null)
   const [cancelChoice, setCancelChoice] = useState<CancelChoice>('release')
@@ -51,7 +48,7 @@ export default function JobReport({ canChangeStatus = false, canRevert = false }
   const [revertReason, setRevertReason] = useState('')
   const [revertBusy, setRevertBusy] = useState(false)
 
-  const buildParams = useCallback(() => {
+  const params = useMemo(() => {
     const p = new URLSearchParams()
     p.set('page', String(page))
     p.set('pageSize', String(pageSize))
@@ -62,28 +59,16 @@ export default function JobReport({ canChangeStatus = false, canRevert = false }
     return p
   }, [page, pageSize, search, status, dateFrom, dateTo])
 
-  const fetchData = useCallback(async () => {
-    setLoading(true)
-    try {
-      const res = await fetch(`/api/jobs?${buildParams()}`)
-      if (!res.ok) throw new Error('fetch failed')
-      const json = await res.json()
-      setData(json.data)
-      setTotal(json.total)
-      setCounts(json.counts ?? {})
-      setRefreshKey(k => k + 1)
-    } catch {
-      message.error('โหลดข้อมูลไม่สำเร็จ')
-    } finally {
-      setLoading(false)
-    }
-  }, [buildParams])
+  // Served from the shared cache: a page or filter seen in the last 30 s renders
+  // without a request, and a mutation marks the lists stale rather than
+  // refetching eagerly, so the table keeps its rows while the fresh page loads.
+  const { data: list, loading, error, refresh } = useJobList(params)
+  const data = list?.data ?? []
+  const total = list?.total ?? 0
+  const counts = list?.counts ?? {}
 
-  // Fetch whenever any query input changes. Filter handlers reset the page
-  // themselves, so no second effect is needed to do it.
-  useEffect(() => {
-    void (async () => { await fetchData() })()
-  }, [fetchData])
+  /** Status changes move stock too, so both caches go stale together. */
+  const afterMutation = () => { invalidateJobs(); invalidateStock() }
 
   const selected = selectedRow ? (data.find(r => r.id === selectedRow.id) ?? selectedRow) : null
   const openDrawer = (row: JobRow) => setSelectedRow(row)
@@ -97,10 +82,10 @@ export default function JobReport({ canChangeStatus = false, canRevert = false }
   }
 
   const handleExport = () => {
-    const params = buildParams()
-    params.delete('page')
-    params.delete('pageSize')
-    window.open(`/api/jobs/export?${params}`, '_blank')
+    const exportParams = new URLSearchParams(params)
+    exportParams.delete('page')
+    exportParams.delete('pageSize')
+    window.open(`/api/jobs/export?${exportParams}`, '_blank')
   }
 
   const handleTableChange = (pagination: TablePaginationConfig) => {
@@ -130,7 +115,7 @@ export default function JobReport({ canChangeStatus = false, canRevert = false }
     } catch (err) {
       message.error(err instanceof Error ? err.message : 'อัปเดตสถานะไม่สำเร็จ')
     } finally {
-      fetchData()
+      afterMutation()
     }
   }
 
@@ -169,7 +154,7 @@ export default function JobReport({ canChangeStatus = false, canRevert = false }
       await applyStatus(cancelling.id, JOB_STATUS.cancelled, { partsConsumed: cancelChoice === 'consumed' })
       message.success(cancelChoice === 'consumed' ? 'ยกเลิกใบงานและหักอะไหล่จากคลังแล้ว' : 'ยกเลิกใบงานและคืนอะไหล่เข้าคลังแล้ว')
       setCancelling(null)
-      fetchData()
+      afterMutation()
     } catch (err) {
       message.error(err instanceof Error ? err.message : 'ยกเลิกใบงานไม่สำเร็จ')
     } finally {
@@ -196,7 +181,7 @@ export default function JobReport({ canChangeStatus = false, canRevert = false }
       if (!res.ok) throw new Error(body.error || 'ย้อนสถานะไม่สำเร็จ')
       message.success('ย้อนสถานะเรียบร้อย')
       setReverting(null)
-      fetchData()
+      afterMutation()
     } catch (err) {
       message.error(err instanceof Error ? err.message : 'ย้อนสถานะไม่สำเร็จ')
     } finally {
@@ -332,8 +317,11 @@ export default function JobReport({ canChangeStatus = false, canRevert = false }
           <Button onClick={() => changeStatus(undefined)}>ล้างตัวกรองสถานะ</Button>
         )}
         <Button icon={<DownloadOutlined />} onClick={handleExport}>ส่งออก CSV</Button>
+        <Button icon={<ReloadOutlined />} onClick={() => void refresh()} loading={loading}>รีเฟรช</Button>
         <Text type="secondary" style={{ fontSize: 12 }}>คลิกที่แถวเพื่อดูรายละเอียดและเปลี่ยนสถานะ</Text>
       </Space>
+
+      {error && <Alert type="error" showIcon message={error} style={{ marginBottom: 12 }} />}
 
       <Table
         columns={columns}
@@ -360,7 +348,6 @@ export default function JobReport({ canChangeStatus = false, canRevert = false }
         onClose={() => setSelectedRow(null)}
         canChangeStatus={canChangeStatus}
         canRevert={canRevert}
-        refreshKey={refreshKey}
         onRequestStatus={requestStatus}
         onRequestRevert={requestRevert}
       />

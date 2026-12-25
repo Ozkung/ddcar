@@ -1,10 +1,10 @@
 'use client'
 
-import { useEffect, useState } from 'react'
-import { Alert, Button, Descriptions, Divider, Drawer, Empty, Space, Spin, Steps, Tag, Timeline, Typography, message } from 'antd'
+import { Alert, Button, Descriptions, Divider, Drawer, Empty, Space, Spin, Steps, Tag, Timeline, Typography } from 'antd'
 import { ArrowRightOutlined, CloseCircleOutlined, UndoOutlined } from '@ant-design/icons'
 import { JOB_STATUS, isClosedStatus } from '@/features/jobs/job-status'
 import { STAGES, STATUS_COLORS, nextStatusOf, skipTargetsOf, type JobDetail, type JobRow } from './report-shared'
+import { useJobDetail } from '../jobs.store'
 
 const { Text } = Typography
 
@@ -38,8 +38,6 @@ type Props = {
   onClose: () => void
   canChangeStatus: boolean
   canRevert: boolean
-  /** Changes whenever the list refreshes, so the drawer reloads its detail. */
-  refreshKey: number
   onRequestStatus: (job: JobRow, target: string) => void
   onRequestRevert: (job: JobRow) => void
 }
@@ -51,33 +49,15 @@ type Props = {
  * live with the table, not here.
  */
 export default function JobDrawer({
-  job, open, onClose, canChangeStatus, canRevert, refreshKey, onRequestStatus, onRequestRevert,
+  job, open, onClose, canChangeStatus, canRevert, onRequestStatus, onRequestRevert,
 }: Props) {
-  const [detail, setDetail] = useState<JobDetail | null>(null)
-  const [loading, setLoading] = useState(false)
-  const jobId = job?.id
-
-  useEffect(() => {
-    if (!open || !jobId) return
-    let active = true
-    void (async () => {
-      setLoading(true)
-      try {
-        const res = await fetch(`/api/jobs/${jobId}`)
-        if (!res.ok) throw new Error('load failed')
-        const data: JobDetail = await res.json()
-        if (active) setDetail(data)
-      } catch {
-        if (active) message.error('โหลดรายละเอียดใบงานไม่สำเร็จ')
-      } finally {
-        if (active) setLoading(false)
-      }
-    })()
-    return () => { active = false }
-  }, [open, jobId, refreshKey])
+  const jobId = job?.id ?? null
+  // Cached by id: reopening a job the user already looked at costs no request,
+  // and any status change invalidates it so the next open shows the new history.
+  const { data: fetched, loading, error } = useJobDetail(open ? jobId : null)
 
   // `detail` is the fully-typed record; `current` is whatever we can show right now.
-  const extra: JobDetail | null = detail && detail.id === jobId ? detail : null
+  const extra: JobDetail | null = fetched && fetched.id === jobId ? fetched : null
   const current: JobRow | null = extra ?? job
   const status = current?.status ?? ''
   const closed = isClosedStatus(status)
@@ -100,6 +80,7 @@ export default function JobDrawer({
     >
       {!current ? null : (
         <Spin spinning={loading}>
+          {error && <Alert type="error" showIcon message={error} style={{ marginBottom: 12 }} />}
           {stageIndex >= 0 ? (
             <Steps
               size="small"

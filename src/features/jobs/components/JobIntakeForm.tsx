@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import {
   Form, Button, Input, DatePicker, TimePicker,
@@ -15,6 +15,8 @@ import {
 import type { UploadFile } from 'antd/es/upload/interface'
 import dayjs from 'dayjs'
 import { JOB_STATUS } from '../job-status'
+import { invalidateStock, useAvailableStock, useTechs } from '@/features/shared/reference.store'
+import { invalidateJobs } from '../jobs.store'
 import styles from './JobIntakeForm.module.css'
 
 const { TextArea } = Input
@@ -48,8 +50,6 @@ const STEP_REQUIRED_FIELDS: string[][] = [
   [],
 ]
 
-interface Tech { id: string; name: string; role: string }
-interface StockItemOption { id: string; name: string; unit: string; availableQty: number; category: string }
 interface PartRow { stockItemId: string; quantity: number }
 
 export default function IntakeFormPage() {
@@ -59,26 +59,14 @@ export default function IntakeFormPage() {
   const [step, setStep] = useState(0)
   const [fileList, setFileList] = useState<UploadFile[]>([])
   const [loading, setLoading] = useState(false)
-  const [techs, setTechs] = useState<Tech[]>([])
-  const [stockItems, setStockItems] = useState<StockItemOption[]>([])
+  // Shared reference data from the client cache: one request per TTL across
+  // every form. Stock stays lazy — it is only requested once the parts step is reached.
+  const { data: techs = [] } = useTechs()
+  const { data: stockItems = [] } = useAvailableStock(step >= 4)
   const [parts, setParts] = useState<PartRow[]>([])
   const [memberId, setMemberId] = useState<string | null>(null)
   const [memberOptions, setMemberOptions] = useState<{ id: string; name: string; phone: string }[]>([])
   const [quickAddOpen, setQuickAddOpen] = useState(false)
-
-  useEffect(() => {
-    fetch('/api/users/techs').then(r => r.json()).then(setTechs).catch(() => {})
-  }, [])
-
-  // Lazy-load stock items when user reaches step 4
-  useEffect(() => {
-    if (step === 4 && stockItems.length === 0) {
-      fetch('/api/stock?available=true')
-        .then(r => r.json())
-        .then(setStockItems)
-        .catch(() => {})
-    }
-  }, [step, stockItems.length])
 
   const goNext = async () => {
     try {
@@ -182,6 +170,9 @@ export default function IntakeFormPage() {
         if (!imgRes.ok) message.warning('บันทึกงานแล้ว แต่อัปโหลดรูปภาพไม่สำเร็จ')
       }
 
+      // A new job changes every cached report page and may have reserved stock.
+      invalidateJobs()
+      invalidateStock()
       router.push(`/receipt/${id}`)
     } catch (err: unknown) {
       message.error(err instanceof Error ? err.message : 'เกิดข้อผิดพลาด')

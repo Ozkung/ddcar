@@ -11,6 +11,8 @@ import { SaveOutlined, ArrowLeftOutlined, PlusOutlined, DeleteOutlined } from '@
 import { ArrowDownToLine, Pencil } from 'lucide-react'
 import dayjs from 'dayjs'
 import { canTransition, JOB_STATUS } from '../job-status'
+import { invalidateJob } from '../jobs.store'
+import { invalidateStock, useAvailableStock, useTechs } from '@/features/shared/reference.store'
 
 const { Title, Text } = Typography
 const { TextArea } = Input
@@ -21,8 +23,6 @@ const SYMPTOMS = [
 
 const STATUSES = [JOB_STATUS.approved, JOB_STATUS.transferred, JOB_STATUS.inProgress, JOB_STATUS.completed, JOB_STATUS.delivered, JOB_STATUS.cancelled]
 
-interface Tech { id: string; name: string }
-interface StockItem { id: string; name: string; unit: string; availableQty: number; category: string }
 interface PartRow { stockItemId: string; quantity: number; stockItem?: { name: string; unit: string } }
 
 interface EditFormProps {
@@ -44,21 +44,16 @@ export default function EditForm({ isDestinationShop = false, fromShopName = '',
   const [jobNo, setJobNo]       = useState('')
   const [currentStatus, setCurrentStatus] = useState('')
   const [stockStatus, setStockStatus] = useState<string>('none')
-  const [techs, setTechs]       = useState<Tech[]>([])
-  const [stockItems, setStockItems] = useState<StockItem[]>([])
+  // Shared reference data: fetched once per TTL across every form, not per mount.
+  const { data: techs = [] } = useTechs()
+  const { data: stockItems = [] } = useAvailableStock()
   const [parts, setParts]       = useState<PartRow[]>([])
 
   useEffect(() => {
-    Promise.all([
-      fetch(`/api/jobs/${id}`).then(r => r.ok ? r.json() : Promise.reject()),
-      fetch('/api/users/techs').then(r => r.json()),
-      fetch('/api/stock?available=true').then(r => r.json()),
-    ])
-      .then(([job, techList, stockList]) => {
+    fetch(`/api/jobs/${id}`).then(r => r.ok ? r.json() : Promise.reject())
+      .then((job) => {
         setJobNo(job.jobNo)
         setStockStatus(job.stockStatus ?? 'none')
-        setTechs(techList)
-        setStockItems(stockList)
         setCurrentStatus(job.status)
         setParts(isDestinationShop ? [] : (job.jobParts ?? []))
         form.setFieldsValue({
@@ -127,6 +122,9 @@ export default function EditForm({ isDestinationShop = false, fromShopName = '',
 
       if (!res.ok) throw new Error((await res.json()).error || 'บันทึกไม่สำเร็จ')
       message.success('บันทึกเรียบร้อยแล้ว')
+      // The report's cached pages and this job's detail are now behind.
+      invalidateJob(id)
+      invalidateStock()
       router.push(`/receipt/${id}`)
     } catch (error) {
       message.error(error instanceof Error ? error.message : 'บันทึกไม่สำเร็จ กรุณาลองใหม่')
