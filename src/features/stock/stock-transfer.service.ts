@@ -61,11 +61,42 @@ export function finishStockTransfer(id: string, action: 'DELIVERED' | 'CANCELLED
     if (action === 'DELIVERED') {
       for (const item of transfer.items) {
         const source = item.stockItem
-        const existing = await tx.stockItem.findFirst({ where: { shopId: transfer.toShopId, name: source.name } })
-        const destination = existing
-          ? await tx.stockItem.update({ where: { id: existing.id }, data: { quantity: { increment: item.quantity } } })
-          : await tx.stockItem.create({ data: { shopId: transfer.toShopId, name: source.name, category: source.category,
-              unit: source.unit, quantity: item.quantity, costPrice: source.costPrice } })
+        // Match on SKU when both sides have one; fall back to name plus unit and
+        // category, because name alone merged genuinely different parts that
+        // happened to share a label — and then kept the destination's unit, so
+        // litres could be added to a row counted in pieces.
+        const existing = source.sku
+          ? await tx.stockItem.findFirst({ where: { shopId: transfer.toShopId, sku: source.sku } })
+          : await tx.stockItem.findFirst({
+            where: { shopId: transfer.toShopId, sku: null, name: source.name, unit: source.unit, category: source.category },
+          })
+
+        let destination
+        if (existing) {
+          // Weighted average: incrementing the quantity while leaving costPrice
+          // at whichever side happened to be there first makes the valuation of
+          // the merged row wrong.
+          const existingQty = new Prisma.Decimal(existing.quantity)
+          const incomingQty = new Prisma.Decimal(item.quantity)
+          const totalQty = existingQty.plus(incomingQty)
+          const costPrice = totalQty.isZero()
+            ? existing.costPrice
+            : new Prisma.Decimal(existing.costPrice).times(existingQty)
+              .plus(new Prisma.Decimal(source.costPrice).times(incomingQty))
+              .dividedBy(totalQty)
+              .toDecimalPlaces(2)
+          destination = await tx.stockItem.update({
+            where: { id: existing.id },
+            data: { quantity: { increment: item.quantity }, costPrice },
+          })
+        } else {
+          destination = await tx.stockItem.create({
+            data: {
+              shopId: transfer.toShopId, sku: source.sku, name: source.name, category: source.category,
+              unit: source.unit, quantity: item.quantity, costPrice: source.costPrice,
+            },
+          })
+        }
         await tx.stockAdjustLog.create({ data: { stockItemId: destination.id, delta: item.quantity, reason: `transfer:${id}`, userId } })
       }
     }

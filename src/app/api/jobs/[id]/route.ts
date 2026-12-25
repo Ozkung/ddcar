@@ -5,6 +5,15 @@ import { updateJob } from '@/features/jobs/job.service'
 import { businessResponse } from '@/features/shared/http'
 import { hasPermission, PERMISSIONS } from '@/features/rbac/permissions'
 import { requireApiPermission } from '@/features/rbac/rbac.service'
+import { getRootShopId } from '@/lib/shopHierarchy'
+
+/** True when the submitted parts match what the job already holds. */
+function partsUnchanged(submitted: unknown, current: { stockItemId: string; quantity: number }[]): boolean {
+  if (!Array.isArray(submitted) || submitted.length !== current.length) return false
+  const existing = new Map(current.map(p => [p.stockItemId, p.quantity]))
+  return submitted.every(part =>
+    part && typeof part.stockItemId === 'string' && existing.get(part.stockItemId) === part.quantity)
+}
 
 /* ─── GET /api/jobs/[id] ─────────────────────────────────────────────────── */
 export async function GET(
@@ -114,9 +123,13 @@ export async function PATCH(
       const readonlyFields = ['date', 'time', 'customerName', 'phone', 'licensePlate', 'odometer', 'symptoms', 'notes', 'cause', 'totalPrice', 'assignedTo']
       if (readonlyFields.some(field => field in body)) return moneyResponse({ error: 'ไม่สามารถแก้ไขข้อมูลใบงานต้นทาง' }, { status: 403 })
     }
-    // The edit form may include unchanged parts after stock has been reserved.
-    if (existing.stockStatus !== 'none') delete body.parts
-    const { getRootShopId } = await import('@/lib/shopHierarchy')
+    // The edit form resubmits the existing parts even when the user did not
+    // touch them. Drop that no-op so stock-locked jobs still save, but leave a
+    // real change in place for the service to reject with an explanation
+    // instead of silently discarding it.
+    if (existing.stockStatus !== 'none' && 'parts' in body && partsUnchanged(body.parts, existing.jobParts)) {
+      delete body.parts
+    }
     const rootShopId = await getRootShopId(shopId)
     const updated = await updateJob(id, body, shopId, userId, rootShopId)
     return moneyResponse(updated)

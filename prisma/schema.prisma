@@ -215,7 +215,7 @@ model User {
 
 model Job {
   id           String    @id @default(cuid())
-  jobNo        String    @unique
+  jobNo        String
   date         String
   time         String
   customerName String
@@ -246,7 +246,15 @@ model Job {
   activities   CrmActivity[]
   wonDeals     Deal[]    @relation("DealWonJob")
 
+  // Job numbers are issued per shop, so they are only unique within one.
+  @@unique([shopId, jobNo])
   @@index([vehicleId])
+  @@index([shopId, createdAt])
+  @@index([shopId, status])
+  @@index([shopId, date])
+  @@index([memberId])
+  @@index([createdBy])
+  @@index([assignedTo])
 }
 
 model Image {
@@ -263,6 +271,9 @@ model StockItem {
   id            String             @id @default(cuid())
   shopId        String
   shop          Shop               @relation(fields: [shopId], references: [id])
+  // Optional, but when set it is what an incoming transfer matches on instead
+  // of the display name.
+  sku           String?
   name          String
   category      String
   unit          String
@@ -277,6 +288,7 @@ model StockItem {
   adjustLogs    StockAdjustLog[]
   transferItems StockTransferItem[]
 
+  @@unique([shopId, sku])
   @@index([shopId])
 }
 
@@ -424,9 +436,9 @@ model Member {
   quotations    Quotation[]
   activities    CrmActivity[]
 
+  @@unique([rootShopId, lineUserId])
   @@index([rootShopId, phoneNorm])
   @@index([rootShopId, emailNorm])
-  @@index([rootShopId, lineUserId])
   @@index([rootShopId, deletedAt])
 }
 
@@ -565,6 +577,7 @@ model Quotation {
   updatedAt  DateTime        @updatedAt @default(now())
   items      QuotationItem[]
 
+  @@unique([rootShopId, quoteNo])
   @@index([rootShopId, status])
   @@index([memberId])
 }
@@ -659,8 +672,11 @@ model RewardRedemption {
 }
 
 model JobNumberCounter {
-  date  String @id
-  value Int
+  shopId String
+  date   String
+  value  Int
+
+  @@id([shopId, date])
 }
 
 model LineRichMenu {

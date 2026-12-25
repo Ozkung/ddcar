@@ -18,11 +18,19 @@ export function normalizePlate(value?: string | null): string | null {
   return plate || null
 }
 
+// ISO 3779 VINs are 17 characters and never use I, O or Q. Older and imported
+// vehicles here carry shorter chassis numbers, so the floor is deliberately low
+// at 6: the point is to reject the free text that used to satisfy
+// assertVehicleReadyForJob ("X" passed), not to enforce the full standard and
+// lock out real vehicles. Tighten towards 17 once the data is known to be clean.
+const VIN_RE = /^[A-HJ-NPR-Z0-9]{6,17}$/
+
 export function normalizeVin(value?: string | null): string | null {
   if (value == null) return null
-  const vin = value.trim().toUpperCase()
+  const vin = value.trim().toUpperCase().replace(/[\s-]/g, '')
   if (!vin) return null
   if (/^P\d+$/i.test(vin)) return null // placeholder is not a real VIN
+  if (!VIN_RE.test(vin)) return null
   return vin
 }
 

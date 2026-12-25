@@ -74,10 +74,10 @@ integration('job, stock and loyalty transactions (PostgreSQL)', () => {
 
   it('reserves, deducts and earns once on delivery', async () => {
     const job = await jobs.createJob(input(), fixture.shopId, fixture.staffId, fixture.shopId)
-    await jobs.updateJob(job.id, { status: status.inProgress }, fixture.shopId, fixture.staffId)
+    await jobs.updateJob(job.id, { status: status.inProgress }, fixture.shopId, fixture.staffId, fixture.shopId)
     expect((await prisma.stockItem.findUniqueOrThrow({ where: { id: fixture.itemId } })).reserved).toBe(2)
     const results = await Promise.allSettled([1, 2].map(() =>
-      jobs.updateJob(job.id, { status: status.delivered }, fixture.shopId, fixture.staffId)))
+      jobs.updateJob(job.id, { status: status.delivered }, fixture.shopId, fixture.staffId, fixture.shopId)))
     expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1)
     const item = await prisma.stockItem.findUniqueOrThrow({ where: { id: fixture.itemId } })
     expect([item.quantity, item.reserved]).toEqual([3, 0])
@@ -87,10 +87,10 @@ integration('job, stock and loyalty transactions (PostgreSQL)', () => {
 
   it('releases reservations when a job is cancelled', async () => {
     const job = await jobs.createJob({ ...input(), status: status.inProgress }, fixture.shopId, fixture.staffId, fixture.shopId)
-    await jobs.updateJob(job.id, { status: status.cancelled }, fixture.shopId, fixture.staffId)
+    await jobs.updateJob(job.id, { status: status.cancelled }, fixture.shopId, fixture.staffId, fixture.shopId)
     const item = await prisma.stockItem.findUniqueOrThrow({ where: { id: fixture.itemId } })
     expect([item.quantity, item.reserved]).toEqual([5, 0])
-    await expect(jobs.updateJob(job.id, { status: status.inProgress }, fixture.shopId, fixture.staffId)).rejects.toThrow()
+    await expect(jobs.updateJob(job.id, { status: status.inProgress }, fixture.shopId, fixture.staffId, fixture.shopId)).rejects.toThrow()
   })
 
   it('releases source reservations when a transferred job is accepted', async () => {

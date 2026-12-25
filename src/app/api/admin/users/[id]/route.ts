@@ -136,9 +136,13 @@ export async function DELETE(
       return Response.json({ error: 'ไม่มีสิทธิ์ดำเนินการ' }, { status: 403 })
     }
 
+    // Soft delete, but release the e-mail: the unique index is (email, shopId),
+    // so leaving it in place meant the address could never be used again in
+    // this shop. The original is kept in the suffix for the audit trail.
+    const releasedEmail = `${target.email}#deleted-${Date.now()}`
     await prisma.user.update({
       where: { id },
-      data: { isActive: false, sessionVersion: { increment: 1 } },
+      data: { isActive: false, email: releasedEmail, sessionVersion: { increment: 1 } },
     })
     return Response.json({ ok: true })
   } catch (error) {

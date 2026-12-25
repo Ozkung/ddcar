@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import bcrypt from 'bcryptjs'
-import { generateRefCode } from '@/lib/refCode'
+import { createShopWithRefCode } from '@/lib/refCode'
 import { getSystemRoleId } from '@/features/rbac/rbac.service'
 import { SYSTEM_ROLE_CODES } from '@/features/rbac/permissions'
 import { clientIp, rateLimit } from '@/lib/rate-limit'
@@ -34,15 +34,15 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Email นี้ถูกใช้งานแล้ว' }, { status: 409 })
     }
 
-    const refCode = await generateRefCode()
-    const hashedPassword = await bcrypt.hash(password as string, 10)
+    // Match the cost factor used everywhere else (setup, admin user creation).
+    const hashedPassword = await bcrypt.hash(password as string, 12)
 
     const parsedDate = new Date(birthDate as string)
     if (isNaN(parsedDate.getTime())) {
       return NextResponse.json({ error: 'รูปแบบวันเกิดไม่ถูกต้อง' }, { status: 400 })
     }
 
-    await prisma.$transaction(async (tx) => {
+    await createShopWithRefCode(refCode => prisma.$transaction(async (tx) => {
       const shopAdminRoleId = await getSystemRoleId(SYSTEM_ROLE_CODES.SHOP_ADMIN, tx)
       const shop = await tx.shop.create({
         data: { refCode, name: shopName as string },
@@ -58,7 +58,7 @@ export async function POST(req: Request) {
           birthDate: parsedDate,
         },
       })
-    })
+    }))
 
     return NextResponse.json({ success: true })
   } catch (err) {

@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import bcrypt from 'bcryptjs'
-import { generateRefCode } from '@/lib/refCode'
+import { createShopWithRefCode } from '@/lib/refCode'
 import { getSystemRoleId } from '@/features/rbac/rbac.service'
 import { SYSTEM_ROLE_CODES } from '@/features/rbac/permissions'
 
@@ -23,12 +23,11 @@ export async function POST(req: NextRequest) {
     return Response.json({ error: 'Password ต้องมีอย่างน้อย 8 ตัวอักษร' }, { status: 422 })
   }
 
-  const refCode = await generateRefCode()
   const hashedPassword = await bcrypt.hash(adminPassword, 12)
 
   // Create shop + super admin in one transaction
   // Also migrate any existing jobs (shopId = null) to this shop
-  const result = await prisma.$transaction(async (tx) => {
+  const result = await createShopWithRefCode(refCode => prisma.$transaction(async (tx) => {
     const superAdminRoleId = await getSystemRoleId(SYSTEM_ROLE_CODES.SUPER_ADMIN, tx)
     const shop = await tx.shop.create({
       data: {
@@ -54,7 +53,7 @@ export async function POST(req: NextRequest) {
     })
 
     return shop
-  })
+  }))
 
   return Response.json(
     { shopName: result.name, refCode: result.refCode },
