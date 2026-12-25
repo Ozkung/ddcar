@@ -1,6 +1,6 @@
 'use client'
 
-import { Tag, Typography, Divider, Button, Alert, Space } from 'antd'
+import { Descriptions, Tag, Typography, Divider, Button, Alert, Space } from 'antd'
 import { useEffect, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
 import PrintButton from './PrintButton'
@@ -8,9 +8,9 @@ import ImageGallery from './ImageGallery'
 import JobSheet, { type JobSheetData } from './JobSheet'
 import Link from 'next/link'
 import { EditOutlined } from '@ant-design/icons'
-import { Clock, ArrowLeftRight, ArrowDownToLine } from 'lucide-react'
+import { Wrench, Clock, ArrowLeftRight, ArrowDownToLine } from 'lucide-react'
 
-const { Title } = Typography
+const { Title, Text } = Typography
 
 const STATUS_COLORS: Record<string, string> = {
   'ลูกค้าอนุมัติซ่อมแล้ว':  'blue',
@@ -38,6 +38,12 @@ interface Props {
   currentShopId: string
 }
 
+/**
+ * Two renderings of one job: the antd card for the screen (follows the app
+ * theme) and JobSheet for paper. CSS swaps them at print time — .no-print and
+ * .print-only in globals.css — so the print dialog shows the document and
+ * nothing of the app around it.
+ */
 export default function ReceiptContent({ job, currentShopId }: Props) {
   const router = useRouter()
   const transfer = job.transfer
@@ -77,11 +83,38 @@ export default function ReceiptContent({ job, currentShopId }: Props) {
     if (res.ok) router.refresh()
   }
 
+  const items = [
+    { key: '1',  label: 'เลขที่ใบงาน',         children: <Text strong>{job.jobNo}</Text> },
+    { key: '2',  label: 'วันที่รับรถ',          children: job.date },
+    { key: '3',  label: 'เวลา',                 children: job.time },
+    { key: '4',  label: 'ชื่อ-นามสกุล',        children: job.customerName },
+    { key: '5',  label: 'เบอร์โทรศัพท์',       children: job.phone },
+    { key: '6',  label: 'ทะเบียนรถ',           children: job.licensePlate },
+    { key: '7',  label: 'เลขไมล์ (KM)',        children: job.odometer.toLocaleString('th-TH') },
+    { key: '8',  label: 'อาการที่แจ้ง',         children: job.symptoms.length > 0 ? job.symptoms.join(', ') : '—' },
+    { key: '9',  label: 'รายละเอียดเพิ่มเติม', children: job.notes || '—' },
+    { key: '10', label: 'สาเหตุ / อะไหล่',     children: job.cause },
+    {
+      key: '11',
+      label: 'ราคาสุทธิ (บาท)',
+      children: (
+        <Text strong type="success" style={{ fontSize: '1.1rem' }}>
+          {job.totalPrice.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
+        </Text>
+      ),
+    },
+    {
+      key: '12',
+      label: 'สถานะ',
+      children: <Tag color={STATUS_COLORS[job.status] ?? 'default'}>{job.status}</Tag>,
+    },
+  ]
+
   // Edit button only shows when job is not actively being transferred
   const showEdit = !transfer || (transfer.status !== 'ACCEPTED' && transfer.status !== 'PENDING')
 
   return (
-    <div style={{ maxWidth: 820, margin: '32px auto', padding: '0 16px' }}>
+    <div style={{ maxWidth: 720, margin: '32px auto', padding: '0 16px' }}>
 
       {/* Source shop: PENDING — waiting for destination to accept */}
       {isSourcePending && transfer && (
@@ -136,16 +169,41 @@ export default function ReceiptContent({ job, currentShopId }: Props) {
         <PrintButton />
       </div>
 
-      <JobSheet job={job} />
-
-      {/* Photos are for the screen: a job sheet does not print them. */}
-      {job.images.length > 0 && (
-        <div className="no-print">
-          <Divider />
-          <Title level={5}>รูปภาพประกอบ</Title>
-          <ImageGallery images={job.images} jobId={job.id} />
+      {/* Screen */}
+      <div className="receipt-sheet no-print">
+        <div style={{ textAlign: 'center', marginBottom: 24 }}>
+          <Title level={3} style={{ marginBottom: 4, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}><Wrench size={22} /> {job.shop.name}</Title>
+          <Text type="secondary">ใบงานซ่อม</Text>
         </div>
-      )}
+
+        <Descriptions
+          bordered
+          column={2}
+          items={items}
+          size="small"
+          labelStyle={{ fontWeight: 600, width: '140px' }}
+        />
+
+        {job.images.length > 0 && (
+          <>
+            <Divider />
+            <Title level={5}>รูปภาพประกอบ</Title>
+            <ImageGallery images={job.images} jobId={job.id} />
+          </>
+        )}
+
+        <Divider />
+        <div style={{ textAlign: 'center' }}>
+          <Text type="secondary" style={{ fontSize: '0.8rem' }}>
+            บันทึกเมื่อ {new Date(job.createdAt).toLocaleString('th-TH')}
+          </Text>
+        </div>
+      </div>
+
+      {/* Paper */}
+      <div className="print-only">
+        <JobSheet job={job} />
+      </div>
     </div>
   )
 }

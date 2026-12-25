@@ -39,7 +39,24 @@ body {
   background: var(--selected) !important;
 }
 
+/* The receipt as shown on screen: a card that follows the theme. */
+.receipt-sheet {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 24px;
+}
+
+/* Paper-only markup (the job sheet) stays out of the screen layout. */
+.print-only {
+  display: none;
+}
+
 @media print {
+  .print-only {
+    display: block;
+  }
+
   @page {
     size: A4;
     margin: 12mm 14mm;
