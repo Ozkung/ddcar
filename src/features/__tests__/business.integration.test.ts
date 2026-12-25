@@ -143,6 +143,43 @@ integration('job, stock and loyalty transactions (PostgreSQL)', () => {
     expect(await prisma.pointTransaction.count({ where: { jobId: job.id, type: 'EARN' } })).toBe(1)
   })
 
+  it('with the full grant a closed job takes a new price, re-levels points, and reopens with a reason', async () => {
+    const full = { canEditClosed: true, canEditClosedFull: true }
+    const job = await jobs.createJob(input(), fixture.shopId, fixture.staffId, fixture.shopId)
+    await jobs.updateJob(job.id, { status: status.delivered }, fixture.shopId, fixture.staffId, fixture.shopId)
+    const balance = async () => (await prisma.member.findUniqueOrThrow({ where: { id: fixture.memberId } })).pointsBalance
+    expect(await balance()).toBe(110)
+
+    // Price up: the member gains exactly the difference, as a job-linked ADJUST.
+    const repriced = await jobs.updateJob(job.id, { totalPrice: 1500 }, fixture.shopId, fixture.staffId, fixture.shopId, full)
+    expect(Number(repriced.totalPrice)).toBe(1500)
+    expect(repriced.status).toBe(status.delivered)
+    expect(await balance()).toBe(115)
+    // Price down: the difference comes back out.
+    await jobs.updateJob(job.id, { totalPrice: 800 }, fixture.shopId, fixture.staffId, fixture.shopId, full)
+    expect(await balance()).toBe(108)
+    expect(await prisma.pointTransaction.count({ where: { jobId: job.id, type: 'EARN' } })).toBe(1)
+    // Stock is untouched by a price correction.
+    let item = await prisma.stockItem.findUniqueOrThrow({ where: { id: fixture.itemId } })
+    expect([item.quantity, item.reserved]).toEqual([3, 0])
+
+    // Still never the parts, and a status change needs a reason and a legal target.
+    await expect(jobs.updateJob(job.id, { parts: [] }, fixture.shopId, fixture.staffId, fixture.shopId, full)).rejects.toThrow('แก้ไม่ได้')
+    await expect(jobs.updateJob(job.id, { status: status.completed }, fixture.shopId, fixture.staffId, fixture.shopId, full)).rejects.toThrow('เหตุผล')
+    await expect(jobs.updateJob(job.id, { status: status.transferred, revertReason: 'x' }, fixture.shopId, fixture.staffId, fixture.shopId, full)).rejects.toThrow('ปลายทาง')
+
+    // Reopen from the edit path: same effects as the revert endpoint.
+    const reopened = await jobs.updateJob(job.id, { status: status.completed, revertReason: 'ลูกค้าขอแก้ราคา', totalPrice: 900 }, fixture.shopId, fixture.staffId, fixture.shopId, full)
+    expect(reopened.status).toBe(status.completed)
+    expect(reopened.stockStatus).toBe('reserved')
+    expect(Number(reopened.totalPrice)).toBe(900)
+    item = await prisma.stockItem.findUniqueOrThrow({ where: { id: fixture.itemId } })
+    expect([item.quantity, item.reserved]).toEqual([5, 2])
+    expect(await balance()).toBe(100)
+    const audit = await prisma.crmActivity.findMany({ where: { jobId: job.id, type: 'STATUS_CHANGE' }, orderBy: { createdAt: 'asc' } })
+    expect(audit.map(a => (a.meta as { kind: string }).kind)).toEqual(['TRANSITION', 'PRICE_CHANGE', 'PRICE_CHANGE', 'REVERT', 'PRICE_CHANGE'])
+  })
+
   it('reverting a delivery restores stock, takes points back, and re-delivery awards again', async () => {
     const job = await jobs.createJob(input(), fixture.shopId, fixture.staffId, fixture.shopId)
     await jobs.updateJob(job.id, { status: status.delivered }, fixture.shopId, fixture.staffId, fixture.shopId)

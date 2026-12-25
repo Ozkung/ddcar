@@ -10,7 +10,7 @@ import {
 import { SaveOutlined, ArrowLeftOutlined, PlusOutlined, DeleteOutlined } from '@ant-design/icons'
 import { ArrowDownToLine, Pencil } from 'lucide-react'
 import dayjs from 'dayjs'
-import { canTransition, JOB_STATUS } from '../job-status'
+import { canTransition, JOB_STATUS, REVERT_TARGETS } from '../job-status'
 
 const { Title, Text } = Typography
 const { TextArea } = Input
@@ -30,12 +30,16 @@ interface EditFormProps {
   fromShopName?: string
   /** Job is delivered or cancelled: only descriptive text may change. */
   isClosed?: boolean
+  /** jobs.edit_closed_full: price, schedule, technician and a reasoned revert are open as well. */
+  canEditClosedFull?: boolean
 }
 
 /** Mirrors CLOSED_JOB_EDITABLE_FIELDS; the service enforces it, this keeps the payload honest. */
 const CLOSED_EDITABLE = new Set(['customerName', 'phone', 'licensePlate', 'odometer', 'symptoms', 'notes', 'cause'])
+/** Mirrors CLOSED_JOB_FULL_EDITABLE_FIELDS. */
+const CLOSED_FULL_EDITABLE = new Set([...CLOSED_EDITABLE, 'date', 'time', 'assignedTo', 'totalPrice', 'status', 'revertReason'])
 
-export default function EditForm({ isDestinationShop = false, fromShopName = '', isClosed = false }: EditFormProps) {
+export default function EditForm({ isDestinationShop = false, fromShopName = '', isClosed = false, canEditClosedFull = false }: EditFormProps) {
   const { id } = useParams<{ id: string }>()
   const router = useRouter()
   const [form] = Form.useForm()
@@ -47,6 +51,11 @@ export default function EditForm({ isDestinationShop = false, fromShopName = '',
   const [techs, setTechs]       = useState<Tech[]>([])
   const [stockItems, setStockItems] = useState<StockItem[]>([])
   const [parts, setParts]       = useState<PartRow[]>([])
+  const watchedStatus = Form.useWatch('status', form)
+  // On a closed job the only fields still locked are the ones the full grant
+  // does not cover; without it everything but the text stays read-only.
+  const lockedOnClosed = isClosed && !canEditClosedFull
+  const reopening = isClosed && canEditClosedFull && Boolean(currentStatus) && Boolean(watchedStatus) && watchedStatus !== currentStatus
 
   useEffect(() => {
     Promise.all([
@@ -109,9 +118,11 @@ export default function EditForm({ isDestinationShop = false, fromShopName = '',
         }
       }
       if (isClosed) {
+        const allowed = canEditClosedFull ? CLOSED_FULL_EDITABLE : CLOSED_EDITABLE
         for (const key of Object.keys(payload)) {
-          if (!CLOSED_EDITABLE.has(key)) delete payload[key]
+          if (!allowed.has(key)) delete payload[key]
         }
+        if (reopening) payload.revertReason = values.revertReason
       }
 
       // Only send parts if still editable
@@ -162,8 +173,8 @@ export default function EditForm({ isDestinationShop = false, fromShopName = '',
           เลขที่ใบงาน: <strong>{jobNo}</strong>
         </Text>
 
-        <Form form={form} layout="vertical" onFinish={onFinish} requiredMark={false}>
-        {isClosed && (
+        <Form form={form} layout="vertical" onFinish={onFinish} requiredMark={false} scrollToFirstError={{ block: 'center' }}>
+        {lockedOnClosed && (
           <Alert
             type="warning"
             showIcon
@@ -172,13 +183,22 @@ export default function EditForm({ isDestinationShop = false, fromShopName = '',
             description="แก้ได้เฉพาะชื่อลูกค้า เบอร์โทร ทะเบียน เลขไมล์ อาการ หมายเหตุ และสาเหตุ — ราคา อะไหล่ สถานะ วันที่ และช่างถูกล็อกไว้ เพราะสต็อกและแต้มถูกตัดไปแล้ว"
           />
         )}
+        {isClosed && canEditClosedFull && (
+          <Alert
+            type="info"
+            showIcon
+            style={{ marginBottom: 16 }}
+            message="ใบงานนี้ปิดแล้ว — คุณมีสิทธิ์แก้ราคาและสถานะ"
+            description="แก้ราคาหลังส่งมอบ: ระบบปรับแต้มสมาชิกให้ตรงราคาใหม่ · เปลี่ยนสถานะ = ย้อนใบงานกลับไปเปิดใหม่ ระบบคืนสต็อกและถอนแต้มให้ (ต้องระบุเหตุผล) · รายการอะไหล่ยังล็อก ถ้าต้องแก้ให้ย้อนสถานะก่อน"
+          />
+        )}
           <Divider orientation="left" style={{ fontWeight: 600 }}>ข้อมูลเบื้องต้น</Divider>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
             <Form.Item name="date" label="วันที่รับรถ" rules={[{ required: true }]}>
-              <DatePicker style={{ width: '100%' }} format="YYYY-MM-DD" disabled={isDestinationShop || isClosed} />
+              <DatePicker style={{ width: '100%' }} format="YYYY-MM-DD" disabled={isDestinationShop || lockedOnClosed} />
             </Form.Item>
             <Form.Item name="time" label="เวลา" rules={[{ required: true }]}>
-              <TimePicker style={{ width: '100%' }} format="HH:mm" disabled={isDestinationShop || isClosed} />
+              <TimePicker style={{ width: '100%' }} format="HH:mm" disabled={isDestinationShop || lockedOnClosed} />
             </Form.Item>
           </div>
           <Form.Item name="assignedTo" label="ช่างที่รับงาน">
@@ -186,7 +206,7 @@ export default function EditForm({ isDestinationShop = false, fromShopName = '',
               allowClear
               placeholder="เลือกช่าง"
               options={techs.map(t => ({ label: t.name, value: t.id }))}
-              disabled={isDestinationShop || isClosed}
+              disabled={isDestinationShop || lockedOnClosed}
             />
           </Form.Item>
 
@@ -220,12 +240,38 @@ export default function EditForm({ isDestinationShop = false, fromShopName = '',
           </Form.Item>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
             <Form.Item name="totalPrice" label="สรุปราคาสุทธิ (บาท)" rules={[{ required: true }]}>
-              <InputNumber style={{ width: '100%' }} min={0} disabled={isDestinationShop || isClosed} />
+              <InputNumber style={{ width: '100%' }} min={0} disabled={isDestinationShop || lockedOnClosed} />
             </Form.Item>
             <Form.Item name="status" label="สถานะ" rules={[{ required: true }]}>
-              <Select disabled={isClosed} options={STATUSES.filter(s => !currentStatus || canTransition(currentStatus, s)).map(s => ({ label: s, value: s }))} />
+              <Select
+                disabled={lockedOnClosed}
+                options={(isClosed
+                  ? [currentStatus, ...REVERT_TARGETS].filter(Boolean)
+                  : STATUSES.filter(s => !currentStatus || canTransition(currentStatus, s))
+                ).map(s => ({ label: s, value: s }))}
+              />
             </Form.Item>
           </div>
+          {reopening && (
+            <>
+              <Alert
+                type="warning"
+                showIcon
+                style={{ marginBottom: 16 }}
+                message={`ย้อนสถานะ ${currentStatus} → ${watchedStatus}`}
+                description={currentStatus === JOB_STATUS.delivered
+                  ? 'ระบบจะคืนอะไหล่ที่ตัดไปกลับเข้าคลัง และถอนแต้มที่ให้สมาชิกไปแล้ว ถ้าสมาชิกใช้แต้มนั้นไปแล้วจะย้อนไม่ได้'
+                  : 'ระบบจะจองอะไหล่ของใบงานนี้ใหม่ตามสถานะปลายทาง ถ้าของในคลังไม่พอจะย้อนไม่ได้'}
+              />
+              <Form.Item
+                name="revertReason"
+                label="เหตุผลในการย้อนสถานะ"
+                rules={[{ required: true, message: 'กรุณาระบุเหตุผล' }, { max: 500 }]}
+              >
+                <TextArea rows={2} placeholder="เช่น กดส่งมอบผิดใบ / ลูกค้าขอแก้ราคา" />
+              </Form.Item>
+            </>
+          )}
 
           <Divider orientation="left" style={{ fontWeight: 600 }}>
             อะไหล่

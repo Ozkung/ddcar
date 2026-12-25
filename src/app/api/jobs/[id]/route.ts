@@ -1,6 +1,7 @@
 import { moneyResponse } from '@/features/shared/money'
 import { NextRequest } from 'next/server'
 import { prisma } from '@/lib/prisma'
+import { isClosedStatus } from '@/features/jobs/job-status'
 import { updateJob } from '@/features/jobs/job.service'
 import { businessResponse } from '@/features/shared/http'
 import { hasPermission, PERMISSIONS } from '@/features/rbac/permissions'
@@ -139,7 +140,12 @@ export async function PATCH(
 
     // Editing a job and moving it along its lifecycle are separate grants. Only
     // an actual change counts: the edit form always posts the current status.
-    if ('status' in body && body.status !== existing.status && !hasPermission(access, PERMISSIONS.JOBS_CHANGE_STATUS)) {
+    // On a closed job the status can only go backwards, which the full
+    // closed-edit grant covers on its own.
+    const canEditClosedFull = hasPermission(access, PERMISSIONS.JOBS_EDIT_CLOSED_FULL)
+    const statusChanges = 'status' in body && body.status !== existing.status
+    const closedReopen = isClosedStatus(existing.status) && canEditClosedFull
+    if (statusChanges && !closedReopen && !hasPermission(access, PERMISSIONS.JOBS_CHANGE_STATUS)) {
       return moneyResponse({ error: 'ไม่มีสิทธิ์เปลี่ยนสถานะใบงาน' }, { status: 403 })
     }
 
@@ -156,7 +162,8 @@ export async function PATCH(
     }
     const rootShopId = await getRootShopId(shopId)
     const updated = await updateJob(id, body, shopId, userId, rootShopId, {
-      canEditClosed: hasPermission(access, PERMISSIONS.JOBS_EDIT_CLOSED),
+      canEditClosed: canEditClosedFull || hasPermission(access, PERMISSIONS.JOBS_EDIT_CLOSED),
+      canEditClosedFull,
     })
     return moneyResponse(updated)
   } catch (error) {

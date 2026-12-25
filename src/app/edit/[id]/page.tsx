@@ -36,7 +36,8 @@ export default async function EditPage({ params }: { params: Promise<{ id: strin
 
   // A closed job opens only for text corrections, and only with the permission.
   const isClosed = isClosedStatus(job.status)
-  const canEditClosed = hasPermission(access, PERMISSIONS.JOBS_EDIT_CLOSED)
+  const canEditClosedFull = hasPermission(access, PERMISSIONS.JOBS_EDIT_CLOSED_FULL)
+  const canEditClosed = canEditClosedFull || hasPermission(access, PERMISSIONS.JOBS_EDIT_CLOSED)
   if (isClosed && !canEditClosed) redirect(`/receipt/${id}`)
 
   return (
@@ -44,6 +45,7 @@ export default async function EditPage({ params }: { params: Promise<{ id: strin
       isDestinationShop={isDestinationShop}
       fromShopName={fromShopName}
       isClosed={isClosed}
+      canEditClosedFull={canEditClosedFull}
     />
   )
 }

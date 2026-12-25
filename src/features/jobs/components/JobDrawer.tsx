@@ -15,6 +15,10 @@ const STAGE_LABEL: Record<string, string> = {
   [JOB_STATUS.delivered]:  'ส่งมอบ',
 }
 
+function formatBaht(value: number | undefined): string {
+  return value === undefined ? '—' : `${value.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท`
+}
+
 /** antd Timeline accepts CSS colours, not the Tag presets. */
 function timelineColor(to: string | undefined, kind: string | undefined): string {
   if (kind === 'REVERT') return 'red'
@@ -183,11 +187,18 @@ export default function JobDrawer({
                 <div>
                   <Text strong>{a.actorName}</Text>
                   <Text type="secondary"> · {formatWhen(a.createdAt)}</Text>
-                  <div>
-                    {a.meta?.kind === 'REVERT' && <Tag color="red" style={{ marginRight: 6 }}>ย้อน</Tag>}
-                    {a.meta?.from ?? '—'} → <Text strong>{a.meta?.to ?? '—'}</Text>
-                    {a.meta?.partsConsumed === true && <Tag style={{ marginLeft: 6 }}>หักอะไหล่</Tag>}
-                  </div>
+                  {a.meta?.kind === 'PRICE_CHANGE' ? (
+                    <div>
+                      <Tag color="gold" style={{ marginRight: 6 }}>แก้ราคา</Tag>
+                      {formatBaht(a.meta.fromPrice)} → <Text strong>{formatBaht(a.meta.toPrice)}</Text>
+                    </div>
+                  ) : (
+                    <div>
+                      {a.meta?.kind === 'REVERT' && <Tag color="red" style={{ marginRight: 6 }}>ย้อน</Tag>}
+                      {a.meta?.from ?? '—'} → <Text strong>{a.meta?.to ?? '—'}</Text>
+                      {a.meta?.partsConsumed === true && <Tag style={{ marginLeft: 6 }}>หักอะไหล่</Tag>}
+                    </div>
+                  )}
                   {a.body && <Text type="secondary" style={{ fontSize: 12 }}>{a.body}</Text>}
                 </div>
               ),

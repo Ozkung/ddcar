@@ -55,9 +55,19 @@ export function canRevert(from: string, to: string): boolean {
   return isClosedStatus(from) && isJobStatus(to) && REVERT_TARGETS.includes(to)
 }
 
+/**
+ * What jobs.edit_closed_full adds on top: the schedule, the technician, the
+ * price (points are re-levelled) and the status (a revert, hence the reason).
+ * Still never the parts, the member or the vehicle: parts are settled against
+ * stock, and the other two decide whose points and whose history this is.
+ */
+export const CLOSED_JOB_FULL_EDITABLE_FIELDS = [
+  ...CLOSED_JOB_EDITABLE_FIELDS, 'date', 'time', 'assignedTo', 'totalPrice', 'status', 'revertReason',
+] as const
+
 /** Keys present in `input` that a closed job must not accept. */
-export function closedJobViolations(input: Record<string, unknown>): string[] {
-  const allowed = new Set<string>(CLOSED_JOB_EDITABLE_FIELDS)
+export function closedJobViolations(input: Record<string, unknown>, options: { full?: boolean } = {}): string[] {
+  const allowed = new Set<string>(options.full ? CLOSED_JOB_FULL_EDITABLE_FIELDS : CLOSED_JOB_EDITABLE_FIELDS)
   return Object.keys(input).filter(key => input[key] !== undefined && !allowed.has(key))
 }
 

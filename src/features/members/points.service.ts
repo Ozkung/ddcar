@@ -72,6 +72,26 @@ export async function reverseJobPoints(tx: Transaction, input: { jobId: string; 
   }
 }
 
+/**
+ * A delivered job's price was corrected: bring the member's points to what the
+ * new total earns, as one job-linked ADJUST for the difference. The member's
+ * current tier is used, the same one a re-delivery would use.
+ */
+export async function relevelJobPoints(tx: Transaction, input: { jobId: string; memberId: string; totalPrice: number; userId: string; note: string }) {
+  const member = await tx.member.findFirst({ where: { id: input.memberId, deletedAt: null } })
+  if (!member) return
+  const delta = pointsForJob(input.totalPrice, member.tier) - await netJobPoints(tx, input.jobId)
+  if (delta === 0) return
+  try {
+    await changeBalance(tx, member.id, delta, { type: 'ADJUST', jobId: input.jobId, createdBy: input.userId, note: input.note })
+  } catch (error) {
+    if (error instanceof BusinessError) {
+      throw new BusinessError(`สมาชิกใช้แต้มจากใบงานนี้ไปแล้ว จึงลดราคาไม่ได้ (ต้องถอน ${-delta} แต้ม)`, 422)
+    }
+    throw error
+  }
+}
+
 export function adjustPoints(input: { id: string; rootShopId: string; delta: number; note?: string | null; userId: string }) {
   if (!Number.isSafeInteger(input.delta) || input.delta === 0) throw new BusinessError('กรุณาระบุจำนวนแต้มเป็นจำนวนเต็มที่ไม่เป็นศูนย์')
   return runTransaction(async tx => {

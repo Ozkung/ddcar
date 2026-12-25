@@ -1,5 +1,6 @@
 import {
   CLOSED_JOB_EDITABLE_FIELDS,
+  CLOSED_JOB_FULL_EDITABLE_FIELDS,
   JOB_STATUS,
   JOB_STATUSES,
   REVERT_TARGETS,
@@ -51,6 +52,24 @@ describe('closedJobViolations', () => {
 
   it('treats null as a value, since it would clear the column', () => {
     expect(closedJobViolations({ assignedTo: null })).toEqual(['assignedTo'])
+  })
+
+  describe('with the full grant', () => {
+    it('opens price, schedule, technician, status and the revert reason', () => {
+      const input = { totalPrice: 5, date: '2030-01-02', time: '09:00', assignedTo: null, status: JOB_STATUS.completed, revertReason: 'x' }
+      expect(closedJobViolations(input, { full: true })).toEqual([])
+    })
+
+    it('still refuses parts, member and vehicle', () => {
+      const input = { parts: [], memberId: 'm', vehicleId: 'v', vin: 'x', partsConsumed: true }
+      expect(closedJobViolations(input, { full: true }).sort()).toEqual(['memberId', 'parts', 'partsConsumed', 'vehicleId', 'vin'])
+    })
+
+    it('is a superset of the text-only list', () => {
+      for (const field of CLOSED_JOB_EDITABLE_FIELDS) {
+        expect(CLOSED_JOB_FULL_EDITABLE_FIELDS as readonly string[]).toContain(field)
+      }
+    })
   })
 })
 

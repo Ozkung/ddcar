@@ -2,7 +2,7 @@ import { Prisma } from '@prisma/client'
 import { nextJobNumber } from './job-number'
 import { BusinessError, runTransaction, type Transaction } from '@/features/shared/transactions'
 import { applyJobStock, validateParts } from '@/features/stock/job-stock.service'
-import { earnJobPoints, reverseJobPoints } from '@/features/members/points.service'
+import { earnJobPoints, relevelJobPoints, reverseJobPoints } from '@/features/members/points.service'
 import { canRevert, canTransition, closedJobViolations, isClosedStatus, isJobStatus, JOB_STATUS, stockActionFor } from './job-status'
 import { assertVehicleReadyForJob, upsertVehicleForMember } from '@/features/crm/customer.service'
 import { normalizePhone, normalizePlate } from '@/lib/normalize'
@@ -13,6 +13,8 @@ type JobFields = {
   totalPrice?: number; status?: string; assignedTo?: string | null; memberId?: string | null; vehicleId?: string | null; parts?: unknown
   /** With status = cancelled: the parts were already fitted, so deduct them rather than release the reservation. */
   partsConsumed?: boolean
+  /** With a status change on a closed job (jobs.edit_closed_full): why it is being reopened. */
+  revertReason?: string
 }
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
@@ -133,6 +135,113 @@ export function createJob(input: JobFields, shopId: string, userId: string, root
 export type UpdateJobOptions = {
   /** Caller holds jobs.edit_closed: text-only corrections on a closed job are allowed. */
   canEditClosed?: boolean
+  /** Caller holds jobs.edit_closed_full: price, schedule, technician and a reasoned revert as well. */
+  canEditClosedFull?: boolean
+}
+
+type JobRow = Prisma.JobGetPayload<{ include: { jobParts: true; transfer: true } }>
+type Actor = { shopId: string; userId: string; rootShopId: string }
+const jobInclude = { jobParts: { include: { stockItem: { select: { id: true, name: true, unit: true } } } } } as const
+
+function revertReasonOf(raw: unknown): string {
+  const reason = typeof raw === 'string' ? raw.trim() : ''
+  if (!reason) throw new BusinessError('กรุณาระบุเหตุผลในการย้อนสถานะ', 422)
+  if (reason.length > 500) throw new BusinessError('เหตุผลยาวเกิน 500 ตัวอักษร', 422)
+  return reason
+}
+
+/**
+ * Undoes what closing the job did and lines stock up with the target state.
+ * Shared by the revert endpoint and the full closed-job edit; the caller writes
+ * the returned status and stockStatus to the row.
+ */
+async function reopenJob(tx: Transaction, job: JobRow, toStatus: string, reason: string, actor: Actor) {
+  const { shopId, userId, rootShopId } = actor
+  if (!canRevert(job.status, toStatus)) throw new BusinessError('สถานะปลายทางไม่ถูกต้อง', 422)
+  if (job.transfer && ['PENDING', 'ACCEPTED'].includes(job.transfer.status)) {
+    throw new BusinessError('ใบงานที่โอนออกไปแล้วย้อนสถานะไม่ได้', 422)
+  }
+
+  const parts = job.jobParts.filter(p => p.quantity > 0)
+  const from = job.status
+  let stockStatus = job.stockStatus
+
+  // Whatever closed the job may have deducted stock: a delivery always does, and
+  // a cancellation does when the parts were marked as consumed. Bring it back.
+  if (stockStatus === 'deducted' && parts.length) {
+    await applyJobStock(tx, 'restore', parts, shopId, job.id, userId, 'revert')
+    stockStatus = 'reserved'
+  }
+  if (from === JOB_STATUS.delivered && job.memberId) {
+    await reverseJobPoints(tx, { jobId: job.id, memberId: job.memberId, userId, reason })
+  }
+
+  // Line the reservation up with what the target state would hold.
+  const targetHoldsReservation = toStatus === JOB_STATUS.inProgress || toStatus === JOB_STATUS.completed
+  if (targetHoldsReservation && stockStatus === 'none' && parts.length) {
+    await applyJobStock(tx, 'reserve', parts, shopId, job.id, userId, 'revert')
+    stockStatus = 'reserved'
+  } else if (!targetHoldsReservation && stockStatus === 'reserved' && parts.length) {
+    await applyJobStock(tx, 'release', parts, shopId, job.id, userId, 'revert')
+    stockStatus = 'none'
+  }
+
+  await tx.crmActivity.create({ data: {
+    rootShopId, jobId: job.id, memberId: job.memberId, type: 'STATUS_CHANGE', body: reason, createdBy: userId,
+    meta: { kind: 'REVERT', from, to: toStatus },
+  } })
+
+  return { status: toStatus, stockStatus }
+}
+
+/**
+ * Corrections on a delivered or cancelled job. Text is a plain update. With the
+ * full grant two more things can move, each the way the ledger expects: a new
+ * price on a delivered job re-levels the member's points to what the new total
+ * earns, and a new status is a reasoned revert, not a transition. The generic
+ * update path never runs here, so a settled job cannot re-enter the stock or
+ * points flow by accident.
+ */
+async function editClosedJob(tx: Transaction, job: JobRow, input: JobFields, actor: Actor) {
+  const { shopId, userId, rootShopId } = actor
+  const statusChange = input.status !== undefined && input.status !== job.status
+  const priceChange = input.totalPrice !== undefined && input.totalPrice !== Number(job.totalPrice)
+  if (input.assignedTo !== undefined) await assertAssignableUser(tx, input.assignedTo, shopId)
+
+  let reopened: { status: string; stockStatus: string } | null = null
+  if (statusChange) {
+    reopened = await reopenJob(tx, job, input.status!, revertReasonOf(input.revertReason), actor)
+  } else if (priceChange && job.status === JOB_STATUS.delivered && job.memberId) {
+    await relevelJobPoints(tx, {
+      jobId: job.id, memberId: job.memberId, totalPrice: input.totalPrice!, userId,
+      note: `แก้ราคาใบงานหลังส่งมอบ ${Number(job.totalPrice)} → ${input.totalPrice}`,
+    })
+  }
+  if (priceChange) {
+    await tx.crmActivity.create({ data: {
+      rootShopId, jobId: job.id, memberId: job.memberId, type: 'STATUS_CHANGE', createdBy: userId,
+      meta: { kind: 'PRICE_CHANGE', fromPrice: Number(job.totalPrice), toPrice: input.totalPrice },
+    } })
+  }
+
+  return tx.job.update({
+    where: { id: job.id },
+    data: {
+      ...(input.customerName !== undefined && { customerName: input.customerName }),
+      ...(input.phone !== undefined && { phone: input.phone }),
+      ...(input.licensePlate !== undefined && { licensePlate: input.licensePlate }),
+      ...(input.odometer !== undefined && { odometer: input.odometer }),
+      ...(input.symptoms !== undefined && { symptoms: input.symptoms }),
+      ...(input.notes !== undefined && { notes: input.notes || null }),
+      ...(input.cause !== undefined && { cause: input.cause }),
+      ...(input.date !== undefined && { date: input.date }),
+      ...(input.time !== undefined && { time: input.time }),
+      ...(input.assignedTo !== undefined && { assignedTo: input.assignedTo || null }),
+      ...(input.totalPrice !== undefined && { totalPrice: input.totalPrice }),
+      ...(reopened ?? {}),
+    },
+    include: jobInclude,
+  })
 }
 
 export function updateJob(id: string, input: JobFields, shopId: string, userId: string, rootShopId: string, options: UpdateJobOptions = {}) {
@@ -146,26 +255,15 @@ export function updateJob(id: string, input: JobFields, shopId: string, userId: 
     if (!job) throw new BusinessError('ไม่พบงาน', 404)
     if (job.shopId === shopId && job.transfer?.status === 'ACCEPTED') throw new BusinessError('งานถูกโอนไปแล้ว ไม่สามารถแก้ไขได้', 422)
     if (isClosedStatus(job.status)) {
-      if (!options.canEditClosed) throw new BusinessError('ไม่สามารถแก้ไขงานที่ปิดแล้ว')
-      const violations = closedJobViolations(input as Record<string, unknown>)
+      const full = options.canEditClosedFull === true
+      if (!options.canEditClosed && !full) throw new BusinessError('ไม่สามารถแก้ไขงานที่ปิดแล้ว')
+      const violations = closedJobViolations(input as Record<string, unknown>, { full })
       if (violations.length) {
-        throw new BusinessError(`ใบงานที่ปิดแล้วแก้ได้เฉพาะข้อมูลข้อความ (แก้ไม่ได้: ${violations.join(', ')})`, 422)
+        throw new BusinessError(full
+          ? `ใบงานที่ปิดแล้วแก้รายการอะไหล่ สมาชิก และรถไม่ได้ (แก้ไม่ได้: ${violations.join(', ')})`
+          : `ใบงานที่ปิดแล้วแก้ได้เฉพาะข้อมูลข้อความ (แก้ไม่ได้: ${violations.join(', ')})`, 422)
       }
-      // A correction, not a lifecycle change: return here so none of the stock,
-      // points, vehicle or transition logic below can run against a settled job.
-      return tx.job.update({
-        where: { id },
-        data: {
-          ...(input.customerName !== undefined && { customerName: input.customerName }),
-          ...(input.phone !== undefined && { phone: input.phone }),
-          ...(input.licensePlate !== undefined && { licensePlate: input.licensePlate }),
-          ...(input.odometer !== undefined && { odometer: input.odometer }),
-          ...(input.symptoms !== undefined && { symptoms: input.symptoms }),
-          ...(input.notes !== undefined && { notes: input.notes || null }),
-          ...(input.cause !== undefined && { cause: input.cause }),
-        },
-        include: { jobParts: { include: { stockItem: { select: { id: true, name: true, unit: true } } } } },
-      })
+      return editClosedJob(tx, job, input, { shopId, userId, rootShopId })
     }
     if (input.status && (!canTransition(job.status, input.status) || (input.status === JOB_STATUS.transferred && job.status !== JOB_STATUS.transferred))) {
       throw new BusinessError('เปลี่ยนสถานะงานไม่ถูกต้อง')
@@ -270,53 +368,14 @@ export async function revertJobStatus(
   input: { toStatus?: unknown; reason?: unknown },
   shopId: string, userId: string, rootShopId: string,
 ) {
-  const reason = typeof input.reason === 'string' ? input.reason.trim() : ''
-  if (!reason) throw new BusinessError('กรุณาระบุเหตุผลในการย้อนสถานะ', 422)
-  if (reason.length > 500) throw new BusinessError('เหตุผลยาวเกิน 500 ตัวอักษร', 422)
+  const reason = revertReasonOf(input.reason)
   const toStatus = typeof input.toStatus === 'string' ? input.toStatus : ''
 
   return runTransaction(async tx => {
     const job = await tx.job.findFirst({ where: { id, shopId }, include: { jobParts: true, transfer: true } })
     if (!job) throw new BusinessError('ไม่พบงาน', 404)
     if (!isClosedStatus(job.status)) throw new BusinessError('ย้อนได้เฉพาะใบงานที่ส่งมอบหรือยกเลิกแล้ว', 422)
-    if (!canRevert(job.status, toStatus)) throw new BusinessError('สถานะปลายทางไม่ถูกต้อง', 422)
-    if (job.transfer && ['PENDING', 'ACCEPTED'].includes(job.transfer.status)) {
-      throw new BusinessError('ใบงานที่โอนออกไปแล้วย้อนสถานะไม่ได้', 422)
-    }
-
-    const parts = job.jobParts.filter(p => p.quantity > 0)
-    const from = job.status
-    let stockStatus = job.stockStatus
-
-    // Whatever closed the job may have deducted stock: a delivery always does, and
-    // a cancellation does when the parts were marked as consumed. Bring it back.
-    if (stockStatus === 'deducted' && parts.length) {
-      await applyJobStock(tx, 'restore', parts, shopId, id, userId, 'revert')
-      stockStatus = 'reserved'
-    }
-    if (from === JOB_STATUS.delivered && job.memberId) {
-      await reverseJobPoints(tx, { jobId: id, memberId: job.memberId, userId, reason })
-    }
-
-    // Line the reservation up with what the target state would hold.
-    const targetHoldsReservation = toStatus === JOB_STATUS.inProgress || toStatus === JOB_STATUS.completed
-    if (targetHoldsReservation && stockStatus === 'none' && parts.length) {
-      await applyJobStock(tx, 'reserve', parts, shopId, id, userId, 'revert')
-      stockStatus = 'reserved'
-    } else if (!targetHoldsReservation && stockStatus === 'reserved' && parts.length) {
-      await applyJobStock(tx, 'release', parts, shopId, id, userId, 'revert')
-      stockStatus = 'none'
-    }
-
-    await tx.crmActivity.create({ data: {
-      rootShopId, jobId: id, memberId: job.memberId, type: 'STATUS_CHANGE', body: reason, createdBy: userId,
-      meta: { kind: 'REVERT', from, to: toStatus },
-    } })
-
-    return tx.job.update({
-      where: { id },
-      data: { status: toStatus, stockStatus },
-      include: { jobParts: { include: { stockItem: { select: { id: true, name: true, unit: true } } } } },
-    })
+    const reopened = await reopenJob(tx, job, toStatus, reason, { shopId, userId, rootShopId })
+    return tx.job.update({ where: { id }, data: reopened, include: jobInclude })
   })
 }

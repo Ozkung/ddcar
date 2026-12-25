@@ -30,7 +30,7 @@ export type StatusActivity = {
   createdAt: string
   body: string | null
   actorName: string
-  meta: { kind?: string; from?: string; to?: string; partsConsumed?: boolean } | null
+  meta: { kind?: string; from?: string; to?: string; partsConsumed?: boolean; fromPrice?: number; toPrice?: number } | null
 }
 
 /** GET /api/jobs/[id]: the row plus what the drawer shows. */
