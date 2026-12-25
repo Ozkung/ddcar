@@ -163,7 +163,10 @@ export function updateJob(id: string, input: JobFields, shopId: string, userId: 
     // A vehicle resolved here is written to the job even when the caller did not
     // name one, so keep it in a local rather than mutating the caller's input.
     let linkedVehicleId: string | undefined
-    if ((PRICED_STATUSES.has(nextStatus) || nextTotal > 0) && vinRelevantChange) {
+    // Cancelling issues nothing to the customer, so it never needs a VIN; without
+    // this exemption a priced job on a placeholder vehicle could not be cancelled.
+    const needsVehicle = nextStatus !== JOB_STATUS.cancelled && (PRICED_STATUSES.has(nextStatus) || nextTotal > 0)
+    if (needsVehicle && vinRelevantChange) {
       const vehicle = await resolveVehicleForJob(tx, { rootShopId, memberId: nextMemberId, vehicleId: nextVehicleId, licensePlate: input.licensePlate ?? job.licensePlate, vin: input.vin ?? null, actorId: userId })
       const vehicleIdToCheck = vehicle?.id ?? nextVehicleId
       if (!vehicleIdToCheck) throw new BusinessError('กรุณาเลือกรถของลูกค้า และกรอกเลขตัวถัง (VIN) ก่อนออกใบงาน/ใบราคา')

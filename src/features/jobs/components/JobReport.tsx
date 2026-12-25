@@ -3,27 +3,50 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import {
   Table, Input, Select, DatePicker, Button, Tag,
-  Space, Typography, Tooltip, message
+  Space, Typography, Tooltip, Modal, message
 } from 'antd'
 import { SearchOutlined, DownloadOutlined, EyeOutlined, EditOutlined } from '@ant-design/icons'
 import { ClipboardList } from 'lucide-react'
 import type { ColumnsType, TablePaginationConfig } from 'antd/es/table'
 import type { RangePickerProps } from 'antd/es/date-picker'
+import { JOB_STATUS, JOB_STATUSES, canTransition } from '@/features/jobs/job-status'
 
 const { Title } = Typography
 const { RangePicker } = DatePicker
 
-const STATUSES = [
-  'ลูกค้าอนุมัติซ่อมแล้ว',
-  'ซ่อมเสร็จเรียบร้อยแล้ว',
-  'ส่งมอบและเก็บเงินแล้ว',
-]
-
 const STATUS_COLORS: Record<string, string> = {
-  'ลูกค้าอนุมัติซ่อมแล้ว':   'blue',
-  'ซ่อมเสร็จเรียบร้อยแล้ว':  'orange',
-  'ส่งมอบและเก็บเงินแล้ว':   'green',
+  [JOB_STATUS.approved]:    'blue',
+  [JOB_STATUS.inProgress]:  'processing',
+  [JOB_STATUS.completed]:   'orange',
+  [JOB_STATUS.delivered]:   'green',
+  [JOB_STATUS.cancelled]:   'red',
+  [JOB_STATUS.transferred]: 'purple',
 }
+
+/** Closed states: nothing can follow them, so the cell renders as a plain tag. */
+const TERMINAL = new Set<string>([JOB_STATUS.delivered, JOB_STATUS.cancelled])
+
+/** Irreversible moves get a confirmation that says what they do to stock and points. */
+const CONFIRM_COPY: Record<string, { title: string; body: string; okText: string; danger: boolean }> = {
+  [JOB_STATUS.delivered]: {
+    title: 'ยืนยันส่งมอบและเก็บเงิน?',
+    body: 'จะตัดสต็อกอะไหล่จริง สะสมแต้มให้สมาชิก และล็อกใบงานถาวร ย้อนกลับไม่ได้',
+    okText: 'ส่งมอบ',
+    danger: false,
+  },
+  [JOB_STATUS.cancelled]: {
+    title: 'ยืนยันยกเลิกใบงาน?',
+    body: 'จะคืนยอดจองอะไหล่กลับเข้าคลัง และล็อกใบงานถาวร ย้อนกลับไม่ได้',
+    okText: 'ยกเลิกใบงาน',
+    danger: true,
+  },
+}
+
+/**
+ * Statuses a user may pick as a target. "ถ่ายงานออก" is excluded: only accepting
+ * a transfer may set it (updateJob refuses it from a form).
+ */
+const SELECTABLE_STATUSES: string[] = JOB_STATUSES.filter(s => s !== JOB_STATUS.transferred)
 
 interface JobRow {
   id: string
@@ -108,7 +131,7 @@ export default function ReportPage() {
     setPageSize(pagination.pageSize ?? 20)
   }
 
-  const handleStatusChange = async (id: string, newStatus: string) => {
+  const applyStatus = async (id: string, newStatus: string) => {
     // Optimistic update
     setData(prev => prev.map(row => row.id === id ? { ...row, status: newStatus } : row))
     try {
@@ -117,12 +140,30 @@ export default function ReportPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: newStatus }),
       })
-      if (!res.ok) throw new Error('update failed')
+      if (!res.ok) {
+        // The service explains why (stock short, VIN missing, bad transition);
+        // show that rather than a generic failure.
+        const body = await res.json().catch(() => ({}))
+        throw new Error(body.error || 'อัปเดตสถานะไม่สำเร็จ')
+      }
       message.success('อัปเดตสถานะเรียบร้อย')
-    } catch {
-      message.error('อัปเดตสถานะไม่สำเร็จ')
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : 'อัปเดตสถานะไม่สำเร็จ')
       fetchData() // Revert to server state on error
     }
+  }
+
+  const handleStatusChange = (id: string, newStatus: string) => {
+    const confirm = CONFIRM_COPY[newStatus]
+    if (!confirm) { void applyStatus(id, newStatus); return }
+    Modal.confirm({
+      title: confirm.title,
+      content: confirm.body,
+      okText: confirm.okText,
+      cancelText: 'กลับ',
+      okButtonProps: { danger: confirm.danger },
+      onOk: () => applyStatus(id, newStatus),
+    })
   }
 
   const columns: ColumnsType<JobRow> = [
@@ -159,18 +200,28 @@ export default function ReportPage() {
       dataIndex: 'status',
       key: 'status',
       width: 220,
-      render: (s: string, record: JobRow) => (
-        <Select
-          value={s}
-          size="small"
-          style={{ width: '100%' }}
-          onChange={(newStatus) => handleStatusChange(record.id, newStatus)}
-          options={STATUSES.map(st => ({
-            label: <Tag color={STATUS_COLORS[st] ?? 'default'} style={{ margin: 0 }}>{st}</Tag>,
-            value: st,
-          }))}
-        />
-      ),
+      render: (s: string, record: JobRow) => {
+        if (TERMINAL.has(s)) {
+          return <Tag color={STATUS_COLORS[s] ?? 'default'} style={{ margin: 0 }}>{s}</Tag>
+        }
+        // Always list the current value so a job in "ถ่ายงานออก" still renders.
+        const targets = SELECTABLE_STATUSES.includes(s) ? SELECTABLE_STATUSES : [s, ...SELECTABLE_STATUSES]
+        return (
+          <Select
+            value={s}
+            size="small"
+            style={{ width: '100%' }}
+            onChange={(newStatus) => handleStatusChange(record.id, newStatus)}
+            options={targets.map(st => ({
+              label: <Tag color={STATUS_COLORS[st] ?? 'default'} style={{ margin: 0 }}>{st}</Tag>,
+              value: st,
+              // Greyed out rather than hidden: the user sees the whole ladder
+              // and learns which rungs are reachable from here.
+              disabled: st !== s && !canTransition(s, st),
+            }))}
+          />
+        )
+      },
     },
     {
       title: '',
@@ -223,7 +274,10 @@ export default function ReportPage() {
           style={{ width: 220 }}
           value={status}
           onChange={setStatus}
-          options={STATUSES.map(s => ({ label: s, value: s }))}
+          options={JOB_STATUSES.map(s => ({
+            label: <Tag color={STATUS_COLORS[s] ?? 'default'} style={{ margin: 0 }}>{s}</Tag>,
+            value: s,
+          }))}
         />
         <Button icon={<DownloadOutlined />} onClick={handleExport}>
           ส่งออก CSV

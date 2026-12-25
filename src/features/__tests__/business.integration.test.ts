@@ -93,6 +93,30 @@ integration('job, stock and loyalty transactions (PostgreSQL)', () => {
     await expect(jobs.updateJob(job.id, { status: status.inProgress }, fixture.shopId, fixture.staffId, fixture.shopId)).rejects.toThrow()
   })
 
+  it('lets a priced job on a placeholder vehicle be cancelled without a VIN', async () => {
+    // Legacy rows and later vehicle edits can leave a priced job on a vehicle
+    // with no VIN. Delivery still needs one, but cancelling issues nothing to
+    // the customer and must not be blocked by the readiness gate.
+    const placeholder = await prisma.vehicle.create({ data: {
+      rootShopId: fixture.shopId, vehicleKey: `P-${randomUUID()}`, identityType: 'PLACEHOLDER',
+      plateRaw: 'NOVIN', plateNorm: 'NOVIN', currentOwnerId: fixture.memberId,
+    } })
+    try {
+      const job = await prisma.job.create({ data: {
+        jobNo: `TEST-${randomUUID()}`, shopId: fixture.shopId, createdBy: fixture.staffId, date: fixture.date, time: '10:00',
+        customerName: 'Customer', phone: '123', licensePlate: 'NOVIN', odometer: 100, symptoms: [], cause: 'Service',
+        totalPrice: 1000, status: status.approved, memberId: fixture.memberId, vehicleId: placeholder.id,
+      } })
+      await expect(jobs.updateJob(job.id, { status: status.delivered }, fixture.shopId, fixture.staffId, fixture.shopId))
+        .rejects.toThrow('VIN')
+      const cancelled = await jobs.updateJob(job.id, { status: status.cancelled }, fixture.shopId, fixture.staffId, fixture.shopId)
+      expect(cancelled.status).toBe(status.cancelled)
+    } finally {
+      await prisma.job.deleteMany({ where: { vehicleId: placeholder.id } })
+      await prisma.vehicle.delete({ where: { id: placeholder.id } })
+    }
+  })
+
   it('releases source reservations when a transferred job is accepted', async () => {
     const job = await jobs.createJob({ ...input(), status: status.inProgress }, fixture.shopId, fixture.staffId, fixture.shopId)
     const jobTransfers = await import('@/features/jobs/job-transfer.service')
