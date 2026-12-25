@@ -4,6 +4,30 @@ WORKDIR /app
 COPY package.json package-lock.json* ./
 RUN npm ci
 
+# ── Dev target: hot reload ────────────────────────────────────────────────────
+# Used by docker-compose.dev.yml only (build.target: dev). The source tree is
+# bind-mounted over /app at run time, so this stage installs dependencies and
+# nothing else; node_modules and .next live in container volumes so the host
+# copies never collide with the Linux ones. Not reached by a plain
+# `docker build`, which still ends at the runner stage below.
+FROM deps AS dev
+WORKDIR /app
+RUN apk add --no-cache openssl
+ENV NODE_ENV=development
+ENV NEXT_TELEMETRY_DISABLED=1
+# Docker Desktop bind mounts do not deliver inotify events reliably from a
+# Windows host; polling makes webpack notice edits every time.
+ENV WATCHPACK_POLLING=true
+# Outside /app: the bind mount in docker-compose.dev.yml hides everything the
+# image put under /app, so the entrypoint has to live elsewhere.
+COPY scripts/entrypoint.dev.sh /usr/local/bin/entrypoint.dev.sh
+RUN sed -i 's/\r$//' /usr/local/bin/entrypoint.dev.sh && chmod +x /usr/local/bin/entrypoint.dev.sh
+EXPOSE 3000
+ENV PORT=3000
+ENV HOSTNAME="0.0.0.0"
+ENTRYPOINT ["/usr/local/bin/entrypoint.dev.sh"]
+CMD ["npx", "next", "dev", "--webpack", "-H", "0.0.0.0", "-p", "3000"]
+
 # ── Stage 2: build ────────────────────────────────────────────────────────────
 FROM node:20-alpine AS builder
 WORKDIR /app
