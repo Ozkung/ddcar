@@ -19,6 +19,15 @@ export default async function ReceiptPage({ params }: { params: Promise<{ id: st
     },
     include: {
       images: true,
+      shop: { select: { name: true, refCode: true } },
+      member: { select: { name: true, memberCode: true } },
+      vehicle: { select: { brand: true, model: true, year: true, color: true, vin: true } },
+      assignedUser: { select: { name: true } },
+      creator: { select: { name: true } },
+      jobParts: {
+        where: { quantity: { gt: 0 } },
+        select: { id: true, quantity: true, stockItem: { select: { name: true, unit: true } } },
+      },
       transfer: {
         include: {
           fromShop: { select: { name: true, refCode: true } },
@@ -34,6 +43,9 @@ export default async function ReceiptPage({ params }: { params: Promise<{ id: st
     <ReceiptContent
       job={{
         ...job,
+        // The printed header names the shop that owns the job; a job seen from
+        // the destination of a transfer still carries its origin.
+        shop: job.shop ?? { name: 'ดีดีช่างยนต์', refCode: '' },
         totalPrice: Number(job.totalPrice),
         createdAt: job.createdAt.toISOString(),
       }}

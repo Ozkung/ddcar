@@ -1,15 +1,16 @@
 'use client'
 
-import { Descriptions, Tag, Typography, Divider, Button, Alert, Space, ConfigProvider, theme as antdTheme } from 'antd'
-import { useEffect, useCallback, useState } from 'react'
+import { Tag, Typography, Divider, Button, Alert, Space } from 'antd'
+import { useEffect, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
 import PrintButton from './PrintButton'
 import ImageGallery from './ImageGallery'
+import JobSheet, { type JobSheetData } from './JobSheet'
 import Link from 'next/link'
 import { EditOutlined } from '@ant-design/icons'
-import { Wrench, Clock, ArrowLeftRight, ArrowDownToLine } from 'lucide-react'
+import { Clock, ArrowLeftRight, ArrowDownToLine } from 'lucide-react'
 
-const { Title, Text } = Typography
+const { Title } = Typography
 
 const STATUS_COLORS: Record<string, string> = {
   'ลูกค้าอนุมัติซ่อมแล้ว':  'blue',
@@ -25,22 +26,9 @@ interface TransferInfo {
   toShop:   { name: string; refCode: string }
 }
 
-interface JobData {
+interface JobData extends JobSheetData {
   id: string
-  jobNo: string
-  date: string
-  time: string
-  customerName: string
-  phone: string
-  licensePlate: string
-  odometer: number
-  symptoms: string[]
-  notes: string | null
-  cause: string
-  totalPrice: number
-  status: string
   shopId: string | null
-  createdAt: string
   images: { id: string; filename: string }[]
   transfer: TransferInfo | null
 }
@@ -72,24 +60,13 @@ export default function ReceiptContent({ job, currentShopId }: Props) {
     return () => { clearInterval(interval); document.removeEventListener('visibilitychange', onVisible) }
   }, [shouldPoll, refresh])
 
-  // The receipt follows the app theme on screen, but paper is always white:
-  // while the print dialog is open antd is switched back to its light
-  // algorithm, and globals.css resets the CSS variables the same way.
-  const [printing, setPrinting] = useState(false)
+  // The browser prints the tab title in the page header, and offers it as the
+  // PDF file name: make it the job number rather than the app name.
   useEffect(() => {
-    const media = window.matchMedia('print')
-    const onMedia = (event: MediaQueryListEvent) => setPrinting(event.matches)
-    const onBefore = () => setPrinting(true)
-    const onAfter = () => setPrinting(false)
-    media.addEventListener('change', onMedia)
-    window.addEventListener('beforeprint', onBefore)
-    window.addEventListener('afterprint', onAfter)
-    return () => {
-      media.removeEventListener('change', onMedia)
-      window.removeEventListener('beforeprint', onBefore)
-      window.removeEventListener('afterprint', onAfter)
-    }
-  }, [])
+    const previous = document.title
+    document.title = `ใบงาน ${job.jobNo}`
+    return () => { document.title = previous }
+  }, [job.jobNo])
 
   async function cancelTransfer() {
     const res = await fetch(`/api/jobs/${job.id}/transfer`, {
@@ -100,44 +77,17 @@ export default function ReceiptContent({ job, currentShopId }: Props) {
     if (res.ok) router.refresh()
   }
 
-  const items = [
-    { key: '1',  label: 'เลขที่ใบงาน',         children: <Text strong>{job.jobNo}</Text> },
-    { key: '2',  label: 'วันที่รับรถ',          children: job.date },
-    { key: '3',  label: 'เวลา',                 children: job.time },
-    { key: '4',  label: 'ชื่อ-นามสกุล',        children: job.customerName },
-    { key: '5',  label: 'เบอร์โทรศัพท์',       children: job.phone },
-    { key: '6',  label: 'ทะเบียนรถ',           children: job.licensePlate },
-    { key: '7',  label: 'เลขไมล์ (KM)',        children: job.odometer.toLocaleString('th-TH') },
-    { key: '8',  label: 'อาการที่แจ้ง',         children: job.symptoms.length > 0 ? job.symptoms.join(', ') : '—' },
-    { key: '9',  label: 'รายละเอียดเพิ่มเติม', children: job.notes || '—' },
-    { key: '10', label: 'สาเหตุ / อะไหล่',     children: job.cause },
-    {
-      key: '11',
-      label: 'ราคาสุทธิ (บาท)',
-      children: (
-        <Text strong type="success" style={{ fontSize: '1.1rem' }}>
-          {job.totalPrice.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
-        </Text>
-      ),
-    },
-    {
-      key: '12',
-      label: 'สถานะ',
-      children: <Tag color={STATUS_COLORS[job.status] ?? 'default'}>{job.status}</Tag>,
-    },
-  ]
-
   // Edit button only shows when job is not actively being transferred
   const showEdit = !transfer || (transfer.status !== 'ACCEPTED' && transfer.status !== 'PENDING')
 
   return (
-    <ConfigProvider theme={printing ? { algorithm: antdTheme.defaultAlgorithm } : undefined}>
-    <div style={{ maxWidth: 720, margin: '32px auto', padding: '0 16px' }}>
+    <div style={{ maxWidth: 820, margin: '32px auto', padding: '0 16px' }}>
 
       {/* Source shop: PENDING — waiting for destination to accept */}
       {isSourcePending && transfer && (
         <Alert
           type="warning"
+          className="no-print"
           style={{ marginBottom: 16 }}
           message={
             <Space style={{ width: '100%', justifyContent: 'space-between' }}>
@@ -152,6 +102,7 @@ export default function ReceiptContent({ job, currentShopId }: Props) {
       {isSourceAccepted && transfer && (
         <Alert
           type="info"
+          className="no-print"
           style={{ marginBottom: 16 }}
           message={
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
@@ -167,6 +118,7 @@ export default function ReceiptContent({ job, currentShopId }: Props) {
       {isDestAccepted && transfer && (
         <Alert
           type="success"
+          className="no-print"
           style={{ marginBottom: 16 }}
           message={
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><ArrowDownToLine size={15} /> รับโอนจาก <strong>{transfer.fromShop.name}</strong> ({transfer.fromShop.refCode})</span>
@@ -184,38 +136,16 @@ export default function ReceiptContent({ job, currentShopId }: Props) {
         <PrintButton />
       </div>
 
-      <div className="receipt-sheet">
-      {/* Header */}
-      <div style={{ textAlign: 'center', marginBottom: 24 }}>
-        <Title level={3} style={{ marginBottom: 4, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}><Wrench size={22} /> ดีดีช่างยนต์</Title>
-        <Text type="secondary">ใบงานซ่อม</Text>
-      </div>
+      <JobSheet job={job} />
 
-      <Descriptions
-        bordered
-        column={2}
-        items={items}
-        size="small"
-        labelStyle={{ fontWeight: 600, width: '140px' }}
-      />
-
-      {/* Images */}
+      {/* Photos are for the screen: a job sheet does not print them. */}
       {job.images.length > 0 && (
-        <>
+        <div className="no-print">
           <Divider />
           <Title level={5}>รูปภาพประกอบ</Title>
           <ImageGallery images={job.images} jobId={job.id} />
-        </>
+        </div>
       )}
-
-      <Divider />
-      <div style={{ textAlign: 'center' }}>
-        <Text type="secondary" style={{ fontSize: '0.8rem' }}>
-          บันทึกเมื่อ {new Date(job.createdAt).toLocaleString('th-TH')}
-        </Text>
-      </div>
-      </div>
     </div>
-    </ConfigProvider>
   )
 }

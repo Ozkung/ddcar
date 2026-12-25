@@ -39,21 +39,26 @@ body {
   background: var(--selected) !important;
 }
 
-/* The receipt is a document: give it a sheet of its own on either theme. */
-.receipt-sheet {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 24px;
-}
-
 @media print {
-  .no-print {
+  @page {
+    size: A4;
+    margin: 12mm 14mm;
+  }
+
+  .no-print,
+  .ant-layout-sider,
+  .ant-layout-header {
     display: none !important;
   }
 
-  /* Paper is white whatever the screen theme; ReceiptContent switches the
-   * antd algorithm back to light for the same window. */
+  /* AppShell offsets the content by the sidebar width inline. */
+  .ant-layout {
+    margin-left: 0 !important;
+    min-height: 0 !important;
+    background: #fff !important;
+  }
+
+  /* Paper is white whatever the screen theme. */
   :root[data-theme='dark'] {
     color-scheme: light;
     --page: #ffffff;
@@ -64,9 +69,8 @@ body {
     --selected: #eff6ff;
   }
 
-  .receipt-sheet {
-    border: none;
-    border-radius: 0;
-    padding: 0;
+  html,
+  body {
+    background: #fff;
   }
 }
