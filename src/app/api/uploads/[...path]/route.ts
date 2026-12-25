@@ -18,15 +18,20 @@ function notFound() {
 }
 
 /**
- * Uploads live under either `avatars/<userId>/<file>` or `<jobId>/<file>`.
- * Both owners are shop-scoped, so resolve the owner and check it against the
- * caller's shop: a session alone must not grant access to another shop's files.
+ * Uploads live under `avatars/<userId>/<file>`, `rich-menus/<shopId>/<file>`
+ * or `<jobId>/<file>`. Every owner is shop-scoped, so resolve the owner and
+ * check it against the caller's shop: a session alone must not grant access to
+ * another shop's files.
  */
 async function callerMayRead(
   segments: string[],
   access: { shopId: string; userId: string; isSuperAdmin: boolean },
 ): Promise<boolean> {
   if (access.isSuperAdmin) return true
+
+  if (segments[0] === 'rich-menus') {
+    return segments[1] === access.shopId
+  }
 
   if (segments[0] === 'avatars') {
     const ownerId = segments[1]

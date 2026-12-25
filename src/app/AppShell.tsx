@@ -81,6 +81,10 @@ export default function AppShell({ user, pendingTransferCount, children }: Props
         icon: <MessageOutlined />,
         label: <Link href="/admin/setup/line-oa">Setup LINE OA</Link>,
       }, {
+        key: '/admin/setup/rich-menu',
+        icon: <AppstoreOutlined />,
+        label: <Link href="/admin/setup/rich-menu">Rich Menu</Link>,
+      }, {
         key: '/admin/setup/liff-registrations',
         icon: <CarOutlined />,
         label: <Link href="/admin/setup/liff-registrations">เพิ่มรถให้ลูกค้า</Link>,
@@ -99,11 +103,11 @@ export default function AppShell({ user, pendingTransferCount, children }: Props
   ]
 
   // Match active key: exact for '/', prefix for others
-  const selectedKey = pathname.startsWith('/admin/setup/line-oa')
-    ? '/admin/setup/line-oa'
-    : pathname.startsWith('/admin/setup/liff-registrations')
-      ? '/admin/setup/liff-registrations'
-      : navItems.find(item => pathname.startsWith(item.key))?.key ?? ''
+  const setupChildKey = ['/admin/setup/line-oa', '/admin/setup/rich-menu', '/admin/setup/liff-registrations']
+    .find(key => pathname.startsWith(key))
+  const selectedKey = setupChildKey
+    ?? navItems.find(item => pathname.startsWith(item.key))?.key
+    ?? ''
 
   const siderWidth = 220
   const collapsedWidth = 64
