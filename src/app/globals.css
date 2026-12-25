@@ -39,8 +39,34 @@ body {
   background: var(--selected) !important;
 }
 
+/* The receipt is a document: give it a sheet of its own on either theme. */
+.receipt-sheet {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 24px;
+}
+
 @media print {
   .no-print {
     display: none !important;
+  }
+
+  /* Paper is white whatever the screen theme; ReceiptContent switches the
+   * antd algorithm back to light for the same window. */
+  :root[data-theme='dark'] {
+    color-scheme: light;
+    --page: #ffffff;
+    --surface: #ffffff;
+    --text: #1e293b;
+    --muted: #475569;
+    --border: #e2e8f0;
+    --selected: #eff6ff;
+  }
+
+  .receipt-sheet {
+    border: none;
+    border-radius: 0;
+    padding: 0;
   }
 }

@@ -1,7 +1,7 @@
 'use client'
 
-import { Descriptions, Tag, Typography, Divider, Button, Alert, Space } from 'antd'
-import { useEffect, useCallback } from 'react'
+import { Descriptions, Tag, Typography, Divider, Button, Alert, Space, ConfigProvider, theme as antdTheme } from 'antd'
+import { useEffect, useCallback, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import PrintButton from './PrintButton'
 import ImageGallery from './ImageGallery'
@@ -72,6 +72,25 @@ export default function ReceiptContent({ job, currentShopId }: Props) {
     return () => { clearInterval(interval); document.removeEventListener('visibilitychange', onVisible) }
   }, [shouldPoll, refresh])
 
+  // The receipt follows the app theme on screen, but paper is always white:
+  // while the print dialog is open antd is switched back to its light
+  // algorithm, and globals.css resets the CSS variables the same way.
+  const [printing, setPrinting] = useState(false)
+  useEffect(() => {
+    const media = window.matchMedia('print')
+    const onMedia = (event: MediaQueryListEvent) => setPrinting(event.matches)
+    const onBefore = () => setPrinting(true)
+    const onAfter = () => setPrinting(false)
+    media.addEventListener('change', onMedia)
+    window.addEventListener('beforeprint', onBefore)
+    window.addEventListener('afterprint', onAfter)
+    return () => {
+      media.removeEventListener('change', onMedia)
+      window.removeEventListener('beforeprint', onBefore)
+      window.removeEventListener('afterprint', onAfter)
+    }
+  }, [])
+
   async function cancelTransfer() {
     const res = await fetch(`/api/jobs/${job.id}/transfer`, {
       method: 'PATCH',
@@ -96,7 +115,7 @@ export default function ReceiptContent({ job, currentShopId }: Props) {
       key: '11',
       label: 'ราคาสุทธิ (บาท)',
       children: (
-        <Text strong style={{ fontSize: '1.1rem', color: '#10b981' }}>
+        <Text strong type="success" style={{ fontSize: '1.1rem' }}>
           {job.totalPrice.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
         </Text>
       ),
@@ -112,6 +131,7 @@ export default function ReceiptContent({ job, currentShopId }: Props) {
   const showEdit = !transfer || (transfer.status !== 'ACCEPTED' && transfer.status !== 'PENDING')
 
   return (
+    <ConfigProvider theme={printing ? { algorithm: antdTheme.defaultAlgorithm } : undefined}>
     <div style={{ maxWidth: 720, margin: '32px auto', padding: '0 16px' }}>
 
       {/* Source shop: PENDING — waiting for destination to accept */}
@@ -164,6 +184,7 @@ export default function ReceiptContent({ job, currentShopId }: Props) {
         <PrintButton />
       </div>
 
+      <div className="receipt-sheet">
       {/* Header */}
       <div style={{ textAlign: 'center', marginBottom: 24 }}>
         <Title level={3} style={{ marginBottom: 4, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}><Wrench size={22} /> ดีดีช่างยนต์</Title>
@@ -175,7 +196,7 @@ export default function ReceiptContent({ job, currentShopId }: Props) {
         column={2}
         items={items}
         size="small"
-        labelStyle={{ fontWeight: 600, background: '#f8fafc', width: '140px' }}
+        labelStyle={{ fontWeight: 600, width: '140px' }}
       />
 
       {/* Images */}
@@ -193,6 +214,8 @@ export default function ReceiptContent({ job, currentShopId }: Props) {
           บันทึกเมื่อ {new Date(job.createdAt).toLocaleString('th-TH')}
         </Text>
       </div>
+      </div>
     </div>
+    </ConfigProvider>
   )
 }
