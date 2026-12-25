@@ -16,9 +16,12 @@ export default function GarageClient({ shopCode }: { shopCode?: string }) {
   const [saving, setSaving] = useState(false)
   const [form] = Form.useForm<VehicleInput>()
   const token = session && session.profile.shopCode === shopCode ? session.token : undefined
+  // Derived rather than cleared from an effect: with no token there is nothing
+  // to show regardless of what a previous token loaded.
+  const shown = token ? vehicles : []
 
   useEffect(() => {
-    if (!token) { setVehicles([]); return }
+    if (!token) return
     let active = true
     listCustomerVehicles(token).then(data => { if (active) setVehicles(data) })
       .catch(() => { if (active) message.error('โหลดรายการรถไม่สำเร็จ') })
@@ -48,8 +51,8 @@ export default function GarageClient({ shopCode }: { shopCode?: string }) {
         <Button type="link" href={`/liff/register?shop=${encodeURIComponent(shopCode ?? '')}`}>ลงทะเบียน</Button>
       } />}
       {token && <>
-        {vehicles.length === 0 && <Typography.Paragraph type="secondary">ยังไม่มีรถที่ลงทะเบียน สามารถเพิ่มภายหลังได้</Typography.Paragraph>}
-        {vehicles.map(v => <Card key={v.id} size="small" style={{ marginBottom: 10 }}>
+        {shown.length === 0 && <Typography.Paragraph type="secondary">ยังไม่มีรถที่ลงทะเบียน สามารถเพิ่มภายหลังได้</Typography.Paragraph>}
+        {shown.map(v => <Card key={v.id} size="small" style={{ marginBottom: 10 }}>
           <Typography.Text strong>{v.licensePlate}</Typography.Text>
           <div>{v.vehicleMake} {v.vehicleModel}{v.vehicleYear ? ` · ${v.vehicleYear}` : ''}</div>
         </Card>)}

@@ -93,18 +93,17 @@ export function LiffSessionProvider({ children }: { children: React.ReactNode })
     setReady(false)
     setError(null)
 
-    // Show any cached session right away so the UI does not flash the
-    // registration form; the resume below replaces it with a fresh signed one.
-    try {
-      const stored = sessionStorage.getItem(KEY)
-      if (stored) {
-        const parsed = JSON.parse(stored) as LiffSession
-        if (parsed?.token && parsed.profile?.shopCode === shopCode) updateSession(parsed)
-      }
-    } catch { /* nothing cached in this tab */ }
-
     let active = true
     void (async () => {
+      // Show any cached session first so the UI does not flash the registration
+      // form; the resume below replaces it with a freshly signed one.
+      try {
+        const stored = sessionStorage.getItem(KEY)
+        if (stored) {
+          const parsed = JSON.parse(stored) as LiffSession
+          if (parsed?.token && parsed.profile?.shopCode === shopCode) updateSession(parsed)
+        }
+      } catch { /* nothing cached in this tab */ }
       try {
         const { liffId } = await getLiffConfig(shopCode)
         if (!active) return

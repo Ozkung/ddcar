@@ -25,9 +25,13 @@ jest.mock('@/lib/prisma', () => ({
   },
 }))
 
-// eslint-disable-next-line @typescript-eslint/no-var-requires
+/* These are require() on purpose: jest.mock is hoisted above imports, but the
+ * module under test has to be loaded *after* the mocks are registered so that
+ * its NextAuth call is captured. */
+/* eslint-disable @typescript-eslint/no-require-imports */
 const { prisma } = require('@/lib/prisma')
 require('@/auth')
+/* eslint-enable @typescript-eslint/no-require-imports */
 
 const PASSWORD = 'correct-horse-battery'
 let hash: string

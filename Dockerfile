@@ -28,12 +28,19 @@ RUN apk add --no-cache openssl
 RUN addgroup --system --gid 1001 nodejs && \
     adduser  --system --uid 1001 nextjs
 
-# App files
-COPY --from=builder /app/public          ./public
-COPY --from=builder /app/.next           ./.next
-COPY --from=builder /app/node_modules    ./node_modules
-COPY --from=builder /app/package.json    ./package.json
-COPY --from=builder /app/prisma          ./prisma
+# next.config.mjs sets output: 'standalone', which emits a server bundled with
+# only the modules it actually traced. Ship that instead of the build-time
+# node_modules, which carried every devDependency into the runtime image.
+COPY --from=builder /app/public ./public
+COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
+COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
+
+# Migrations run at container start, and the Prisma CLI plus its schema engine
+# are not part of the traced bundle (@prisma/client is, so the query engine
+# comes along on its own).
+COPY --from=builder /app/prisma ./prisma
+COPY --from=builder --chown=nextjs:nodejs /app/node_modules/prisma ./node_modules/prisma
+COPY --from=builder --chown=nextjs:nodejs /app/node_modules/@prisma/engines ./node_modules/@prisma/engines
 
 # Entrypoint script
 COPY scripts/entrypoint.sh ./entrypoint.sh
@@ -42,13 +49,10 @@ RUN sed -i 's/\r$//' ./entrypoint.sh && chmod +x ./entrypoint.sh
 # Uploads directory (overridden by Docker volume at runtime)
 RUN mkdir -p /uploads && chown nextjs:nodejs /uploads
 
-# Allow nextjs user to write prisma engine binaries at runtime
-RUN chown -R nextjs:nodejs /app/node_modules/@prisma /app/node_modules/.prisma 2>/dev/null || true
-
 USER nextjs
 EXPOSE 3000
 ENV PORT=3000
 ENV HOSTNAME="0.0.0.0"
 
 ENTRYPOINT ["./entrypoint.sh"]
-CMD ["npm", "start"]
+CMD ["node", "server.js"]

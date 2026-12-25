@@ -30,6 +30,7 @@ describe('rbac permissions helpers', () => {
   it('handles null/undefined subjects safely', () => {
     expect(hasPermission(null, PERMISSIONS.JOBS_VIEW)).toBe(false)
     expect(hasAnyPermission(undefined, [PERMISSIONS.JOBS_VIEW])).toBe(false)
+    expect(isSuperAdmin(undefined)).toBe(false)
   })
 
   it('normalizes role codes safely', () => {
